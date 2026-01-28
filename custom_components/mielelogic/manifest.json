@@ -1,0 +1,11 @@
+{
+    "domain": "mielelogic",
+    "name": "Mielelogic",
+    "codeowners": [],
+    "config_flow": true,
+    "dependencies": [],
+    "documentation": "https://github.com/lars-sorensen/Mielelogic-HA-integration",
+    "iot_class": "local_polling",
+    "requirements": [],
+    "version": "1.0.0"
+}
