@@ -35,7 +35,7 @@ async def async_setup_entry(
         for machine_type in next_available.keys()
     ]
 
-    async_add_entities(machine_sensors + availability_sensors)
+    async_add_entities(machine_sensors + availability_sensors + [MieleUserReservationsSensor(coordinator)])
 
 
 class MieleMachineTimeSensor(CoordinatorEntity[MielelogicCoordinator], SensorEntity):
@@ -44,7 +44,8 @@ class MieleMachineTimeSensor(CoordinatorEntity[MielelogicCoordinator], SensorEnt
     def __init__(self, coordinator: MielelogicCoordinator, machine_data: dict):
         super().__init__(coordinator)
         self.machine_number = machine_data["machineNumber"]
-        self._attr_name = f"{machine_data['unitName']} Time Remaining"
+        self.machine_number = machine_data["machineNumber"]
+        self._attr_name = f"{machine_data['unitName']} {self.machine_number} Time Remaining"
         self._attr_unique_id = f"miele_machine_{self.machine_number}_time"
 
     @property
@@ -63,7 +64,8 @@ class MieleMachineTimeSensor(CoordinatorEntity[MielelogicCoordinator], SensorEnt
         machine = self._get_machine_data()
         if not machine:
             return None
-        return machine.get("remainingMinutes")
+        val = machine.get("remainingMinutes")
+        return val if val is not None else 0
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -74,6 +76,8 @@ class MieleMachineTimeSensor(CoordinatorEntity[MielelogicCoordinator], SensorEnt
         return {
             "status": machine.get("status"),
             "machine_number": machine.get("machineNumber"),
+            "is_mine": machine.get("isUserMachine", False),
+            "type": machine.get("unitName"),
         }
     
     def _get_machine_data(self) -> dict | None:
@@ -94,7 +98,6 @@ class MieleNextAvailableSensor(CoordinatorEntity[MielelogicCoordinator], SensorE
         self.machine_type = machine_type
         self._attr_name = f"Next Available {machine_type}"
         self._attr_unique_id = f"miele_next_available_{machine_type.lower()}"
-        self._attr_device_class = "timestamp"
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -107,14 +110,54 @@ class MieleNextAvailableSensor(CoordinatorEntity[MielelogicCoordinator], SensorE
         )
 
     @property
-    def native_value(self) -> datetime | None:
+    def native_value(self) -> str | datetime | None:
         """Return the state of the sensor."""
         slots = self.coordinator.data.get("nextAvailableByType", {}).get(self.machine_type, [])
         if not slots:
-            return None
+            return "Available"
         
         # Assume slots are a list of objects with 'start' and 'end'
         start_str = slots[0].get("start")
         if start_str:
             return dt_util.parse_datetime(start_str)
-        return None
+        return "Available"
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        """Return the state attributes."""
+        slots = self.coordinator.data.get("nextAvailableByType", {}).get(self.machine_type, [])
+        return {"slots": slots}
+
+
+class MieleUserReservationsSensor(CoordinatorEntity[MielelogicCoordinator], SensorEntity):
+    """Sensor for user's upcoming reservations."""
+
+    _attr_name = "Miele User Reservations"
+    _attr_unique_id = "miele_user_reservations"
+    _attr_icon = "mdi:calendar-clock"
+
+    def __init__(self, coordinator: MielelogicCoordinator):
+        super().__init__(coordinator)
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Return device information."""
+        return DeviceInfo(
+            identifiers={(DOMAIN, "system")},
+            name="Mielelogic System",
+            manufacturer="Mielelogic",
+            model="API Proxy",
+        )
+
+    @property
+    def native_value(self) -> int:
+        """Return the number of upcoming reservations."""
+        reservations = self.coordinator.data.get("userReservations", [])
+        return len(reservations)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        """Return the reservation details."""
+        return {
+            "reservations": self.coordinator.data.get("userReservations", [])
+        }

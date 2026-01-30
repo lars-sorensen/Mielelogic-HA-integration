@@ -1,0 +1,218 @@
+blueprint:
+  name: Mielelogic Laundry Notifications
+  description: >
+    Get notified when your laundry is almost done or when a reservation is about to start.
+
+    **Requirements:**
+    - Machine sensors must have an `is_mine` attribute (boolean)
+    - Reservations sensor must have a `reservations` attribute (list of objects with `start`, `end`, `machineNumber`, `unitName`)
+
+    This blueprint is dynamic and works with any entity names.
+  domain: automation
+  author: Mielelogic HA Integration
+  input:
+    notify_devices:
+      name: Mobile Devices to Notify
+      description: Select one or more mobile devices to receive notifications.
+      selector:
+        device:
+          integration: mobile_app
+          multiple: true
+
+    machine_sensors:
+      name: Machine Time Remaining Sensors
+      description: >
+        Select all machine time sensors you want to monitor.
+        These sensors should have:
+        - State: remaining minutes (number)
+        - Attribute `is_mine`: whether you're using this machine (boolean)
+        - Attribute `type` or `friendly_name`: for the notification message
+      selector:
+        entity:
+          domain: sensor
+          multiple: true
+          filter:
+            integration: mielelogic
+
+    active_laundry_sensor:
+      name: Active Laundry Sensor (Optional)
+      description: >
+        Select the binary sensor that indicates if you have any active laundry.
+        If selected, this acts as a global guard for notifications.
+      default: {}
+      selector:
+        entity:
+          domain: binary_sensor
+          filter:
+            integration: mielelogic
+
+    minutes_before_done:
+      name: Minutes Before Wash Done
+      description: How many minutes before the wash is done should you be notified?
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 60
+          unit_of_measurement: minutes
+          mode: slider
+
+    reservations_sensor:
+      name: User Reservations Sensor
+      description: >
+        Select the sensor that contains your reservations list.
+        This sensor should have a `reservations` attribute containing an array
+        of objects with `start`, `end`, `machineNumber`, and `unitName` fields.
+        Leave empty to disable reservation notifications.
+      default: {}
+      selector:
+        entity:
+          domain: sensor
+          filter:
+            integration: mielelogic
+
+    minutes_before_reservation:
+      name: Minutes Before Reservation Starts
+      description: How many minutes before a reservation starts should you be notified?
+      default: 15
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: minutes
+          mode: slider
+
+variables:
+  notify_devices: !input notify_devices
+  active_laundry_sensor: !input active_laundry_sensor
+  minutes_before_done: !input minutes_before_done
+  reservations_sensor: !input reservations_sensor
+  minutes_before_reservation: !input minutes_before_reservation
+
+trigger:
+  # Trigger on selected machine sensors
+  - platform: state
+    id: machine_state_change
+    entity_id: !input machine_sensors
+
+  # Time-based trigger for reservation (every minute check)
+  - platform: time_pattern
+    id: reservation_check
+    minutes: "/1"
+
+condition: []
+
+action:
+  - choose:
+      # ═══════════════════════════════════════════════════════════════════════
+      # WASH ALMOST DONE NOTIFICATION
+      # ═══════════════════════════════════════════════════════════════════════
+      - conditions:
+          - condition: trigger
+            id: machine_state_change
+          # Optional: Global guard check if active_laundry_sensor is provided
+          - condition: template
+            value_template: >
+              {% if active_laundry_sensor in ['', 'unknown', 'unavailable', none, {}] %}
+                true
+              {% else %}
+                {{ is_state(active_laundry_sensor, 'on') }}
+              {% endif %}
+          # Check if this machine is mine using the is_mine attribute
+          - condition: template
+            value_template: >
+              {{ state_attr(trigger.entity_id, 'is_mine') == true }}
+          # Check remaining time is within threshold and above 0
+          - condition: template
+            value_template: >
+              {% set remaining = states(trigger.entity_id) | int(0) %}
+              {{ remaining > 0 and remaining <= minutes_before_done }}
+          # Only notify if we crossed the threshold from above (avoid duplicate notifications)
+          - condition: template
+            value_template: >
+              {% set old_remaining = trigger.from_state.state | int(0) %}
+              {{ old_remaining > minutes_before_done }}
+        sequence:
+          - variables:
+              machine_name: >
+                {% set friendly = state_attr(trigger.entity_id, 'friendly_name') | default('') %}
+                {% if friendly %}
+                  {{ friendly | replace(' Time Remaining', '') }}
+                {% else %}
+                  {% set machine_type = state_attr(trigger.entity_id, 'type') | default('Machine') %}
+                  {% set machine_num = state_attr(trigger.entity_id, 'machine_number') | default('') %}
+                  {{ machine_type }} {{ machine_num }}
+                {% endif %}
+              remaining_minutes: "{{ states(trigger.entity_id) | int(0) }}"
+          - repeat:
+              for_each: "{{ notify_devices }}"
+              sequence:
+                - service: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify | replace('-', '_') }}"
+                  data:
+                    title: "🧺 Laundry Almost Done!"
+                    message: "{{ machine_name }} has {{ remaining_minutes }} minutes remaining."
+                    data:
+                      tag: "mielelogic_wash_{{ trigger.entity_id }}"
+                      group: mielelogic
+                      push:
+                        sound:
+                          name: default
+                          critical: 0
+
+      # ═══════════════════════════════════════════════════════════════════════
+      # RESERVATION REMINDER NOTIFICATION
+      # ═══════════════════════════════════════════════════════════════════════
+      - conditions:
+          - condition: trigger
+            id: reservation_check
+          # Ensure reservations_sensor is configured
+          - condition: template
+            value_template: "{{ reservations_sensor not in ['', 'unknown', 'unavailable', none, {}] }}"
+        sequence:
+          - variables:
+              # Find reservations that start exactly at minutes_before_reservation from now
+              upcoming_reservations: >
+                {% set reservations = state_attr(reservations_sensor, 'reservations') | default([]) %}
+                {% set ns = namespace(upcoming=[]) %}
+                {% for res in reservations %}
+                  {% set start_str = res.get('start', '') %}
+                  {% if start_str %}
+                    {% set start_dt = as_datetime(start_str) %}
+                    {% if start_dt %}
+                      {% set diff_minutes = ((start_dt - now()).total_seconds() / 60) | round(0) %}
+                      {% if diff_minutes == minutes_before_reservation %}
+                        {% set ns.upcoming = ns.upcoming + [res] %}
+                      {% endif %}
+                    {% endif %}
+                  {% endif %}
+                {% endfor %}
+                {{ ns.upcoming }}
+          - condition: template
+            value_template: "{{ upcoming_reservations | length > 0 }}"
+          - repeat:
+              for_each: "{{ upcoming_reservations }}"
+              sequence:
+                - variables:
+                    reservation: "{{ repeat.item }}"
+                    machine_name: >
+                      {{ reservation.get('unitName', 'Machine') }} {{ reservation.get('machineNumber', '') }}
+                    start_time: >
+                      {% set start_dt = as_datetime(reservation.get('start', '')) %}
+                      {{ start_dt.strftime('%H:%M') if start_dt else 'soon' }}
+                - repeat:
+                    for_each: "{{ notify_devices }}"
+                    sequence:
+                      - service: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify | replace('-', '_') }}"
+                        data:
+                          title: "📅 Reservation Starting Soon!"
+                          message: "{{ machine_name }} is reserved at {{ start_time }} (in {{ minutes_before_reservation }} minutes)."
+                          data:
+                            tag: "mielelogic_reservation_{{ reservation.get('machineNumber', '') }}"
+                            group: mielelogic
+                            push:
+                              sound:
+                                name: default
+                                critical: 0
+
+mode: parallel
+max: 10
