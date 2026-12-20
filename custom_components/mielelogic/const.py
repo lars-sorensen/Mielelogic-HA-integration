@@ -1,5 +1,42 @@
-"""Constants for the Mielelogic integration."""
+"""Constants for the MieleLogic integration."""
+
+from datetime import timedelta
 
 DOMAIN = "mielelogic"
-CONF_API_URL = "api_url"
-DEFAULT_SCAN_INTERVAL = 60
+
+CONF_SCOPE = "scope"
+CONF_LAUNDRY = "laundry"
+CONF_LAUNDRY_NAME = "laundry_name"
+
+CONF_SCAN_MINUTES = "scan_minutes"
+CONF_NOTIFY_MIN_MINUTES = "notify_min_minutes"
+CONF_NOTIFY_HORIZON_HOURS = "notify_horizon_hours"
+CONF_NEXT_MIN_MINUTES = "next_available_min_minutes"
+
+DEFAULT_SCAN_MINUTES = 5
+DEFAULT_NOTIFY_MIN_MINUTES = 72  # 1.2 hours
+DEFAULT_NOTIFY_HORIZON_HOURS = 48
+DEFAULT_NEXT_MIN_MINUTES = 70
+
+SCOPES = {"DA": "Danmark", "NO": "Norge"}
+
+# Poll every minute while one of your machines runs or a reservation of yours
+# is about to start, and slowly at night.
+FAST_INTERVAL = timedelta(minutes=1)
+NIGHT_INTERVAL = timedelta(minutes=15)
+NIGHT_HOURS = range(6)
+SOON_RESERVATION = timedelta(minutes=20)
+# Timetable and reservations change rarely; fetch them at most this often.
+PLANNING_REFRESH = timedelta(minutes=4, seconds=30)
+# How far back to read your payments when looking for your runs.
+PAYMENT_LOOKBACK = timedelta(hours=3)
+# Back off this long after MieleLogic says we are asking too often.
+RATE_LIMIT_BACKOFF = timedelta(minutes=15)
+MAX_ERROR_BACKOFF = timedelta(minutes=30)
+
+EVENT_FREE_WINDOW = f"{DOMAIN}_free_window"
+EVENT_LAUNDRY_FINISHED = f"{DOMAIN}_laundry_finished"
+
+SERVICE_BOOK = "book"
+SERVICE_CANCEL = "cancel"
+SERVICE_REFRESH = "refresh"

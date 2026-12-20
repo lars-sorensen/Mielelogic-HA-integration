@@ -1,0 +1,56 @@
+"""Base entities."""
+
+from __future__ import annotations
+
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import CONF_LAUNDRY_NAME, DOMAIN
+from .coordinator import MieleLogicCoordinator
+from .logic import Machine
+
+
+class MieleLogicEntity(CoordinatorEntity[MieleLogicCoordinator]):
+    """Entity on the laundry device."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator: MieleLogicCoordinator, key: str) -> None:
+        super().__init__(coordinator)
+        laundry = coordinator.laundry
+        self._attr_unique_id = f"{laundry}_{key}"
+        self._attr_translation_key = key
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, str(laundry))},
+            name=coordinator.config_entry.data.get(CONF_LAUNDRY_NAME) or f"Vaskeri {laundry}",
+            manufacturer="Miele",
+            model="MieleLogic vaskeri",
+        )
+
+
+class MieleLogicMachineEntity(CoordinatorEntity[MieleLogicCoordinator]):
+    """Entity on one machine's device."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator: MieleLogicCoordinator, machine_key: str, key: str) -> None:
+        super().__init__(coordinator)
+        self.machine_key = machine_key
+        machine = coordinator.data.machines[machine_key]
+        self._attr_unique_id = f"{machine_key}_{key}"
+        self._attr_translation_key = key
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, machine_key)},
+            name=f"{machine.name} {machine.number}",
+            manufacturer="Miele",
+            model={"washer": "Vaskemaskine", "dryer": "Tørretumbler"}.get(machine.kind, "Maskine"),
+            via_device=(DOMAIN, str(coordinator.laundry)),
+        )
+
+    @property
+    def machine(self) -> Machine | None:
+        return self.coordinator.data.machines.get(self.machine_key)
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.machine is not None

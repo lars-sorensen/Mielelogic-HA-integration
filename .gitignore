@@ -40,3 +40,7 @@ coverage.xml
 config/
 home-assistant.log
 testing_config/
+.venv/
+.pytest_cache/
+.ruff_cache/
+__pycache__/

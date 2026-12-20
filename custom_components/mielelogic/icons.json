@@ -1,0 +1,23 @@
+{
+  "entity": {
+    "sensor": {
+      "status": {"default": "mdi:washing-machine"},
+      "remaining": {"default": "mdi:timer-sand"},
+      "finish": {"default": "mdi:timer-check-outline"},
+      "my_finish": {"default": "mdi:tshirt-crew"},
+      "reservations": {"default": "mdi:calendar-clock"},
+      "next_reservation": {"default": "mdi:calendar-arrow-right"},
+      "next_available": {"default": "mdi:calendar-check"},
+      "free_windows": {"default": "mdi:calendar-star"}
+    },
+    "binary_sensor": {
+      "mine": {"default": "mdi:account-check"},
+      "my_laundry_active": {"default": "mdi:washing-machine"}
+    }
+  },
+  "services": {
+    "book": {"service": "mdi:calendar-plus"},
+    "cancel": {"service": "mdi:calendar-remove"},
+    "refresh": {"service": "mdi:refresh"}
+  }
+}

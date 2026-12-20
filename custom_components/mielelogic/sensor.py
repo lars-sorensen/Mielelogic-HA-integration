@@ -1,163 +1,244 @@
+"""Sensors."""
+
 from __future__ import annotations
 
-from typing import cast
-from datetime import datetime
+import datetime as dt
+from typing import Any
 
-from homeassistant.components.sensor import SensorEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.const import UnitOfTime
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN
-from .coordinator import MielelogicCoordinator
+from .coordinator import MieleLogicConfigEntry, MieleLogicCoordinator
+from .entity import MieleLogicEntity, MieleLogicMachineEntity
+from .logic import STATUSES
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: MieleLogicConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Mielelogic sensors."""
-    coordinator: MielelogicCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
+    known_machines: set[str] = set()
+    known_types: set[str] = set()
 
-    # Create entities for each machine found
-    machines = coordinator.data.get("machines", [])
-    machine_sensors = [
-        MieleMachineTimeSensor(coordinator, machine) for machine in machines
-    ]
+    async_add_entities(
+        [
+            MyFinishSensor(coordinator),
+            ReservationsSensor(coordinator),
+            NextReservationSensor(coordinator),
+            FreeWindowsSensor(coordinator),
+        ]
+    )
 
-    # Create entities for next available slots
-    next_available = coordinator.data.get("nextAvailableByType", {})
-    availability_sensors = [
-        MieleNextAvailableSensor(coordinator, machine_type)
-        for machine_type in next_available.keys()
-    ]
+    @callback
+    def _add_new() -> None:
+        new: list[SensorEntity] = []
+        for key in coordinator.data.machines:
+            if key not in known_machines:
+                known_machines.add(key)
+                new += [
+                    MachineStatusSensor(coordinator, key),
+                    MachineRemainingSensor(coordinator, key),
+                    MachineFinishSensor(coordinator, key),
+                ]
+        for mtype in coordinator.data.next_by_type:
+            if mtype not in known_types:
+                known_types.add(mtype)
+                new.append(NextAvailableSensor(coordinator, mtype))
+        if new:
+            async_add_entities(new)
 
-    async_add_entities(machine_sensors + availability_sensors + [MieleUserReservationsSensor(coordinator)])
+    _add_new()
+    entry.async_on_unload(coordinator.async_add_listener(_add_new))
 
 
-class MieleMachineTimeSensor(CoordinatorEntity[MielelogicCoordinator], SensorEntity):
-    """Sensor for a specific machine's remaining time."""
+# ------------------------------------------------------------ per machine
 
-    def __init__(self, coordinator: MielelogicCoordinator, machine_data: dict):
-        super().__init__(coordinator)
-        self.machine_number = machine_data["machineNumber"]
-        self.machine_number = machine_data["machineNumber"]
-        self._attr_name = f"{machine_data['unitName']} {self.machine_number} Time Remaining"
-        self._attr_unique_id = f"miele_machine_{self.machine_number}_time"
+
+class MachineStatusSensor(MieleLogicMachineEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = STATUSES
+
+    def __init__(self, coordinator: MieleLogicCoordinator, machine_key: str) -> None:
+        super().__init__(coordinator, machine_key, "status")
 
     @property
-    def device_info(self) -> DeviceInfo:
-        """Return device information."""
-        return DeviceInfo(
-            identifiers={(DOMAIN, "system")},
-            name="Mielelogic System",
-            manufacturer="Mielelogic",
-            model="API Proxy",
-        )
+    def native_value(self) -> str | None:
+        return self.machine.status if self.machine else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        m = self.machine
+        if m is None:
+            return {}
+        return {
+            "machine_number": m.number,
+            "type": m.name,
+            "kind": m.kind,
+            "is_mine": self.machine_key in self.coordinator.data.mine,
+            "reserved_until": m.reserved_until,
+            "text": " ".join(t for t in (m.text1, m.text2) if t),
+        }
+
+
+class MachineRemainingSensor(MieleLogicMachineEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.MINUTES
+
+    def __init__(self, coordinator: MieleLogicCoordinator, machine_key: str) -> None:
+        super().__init__(coordinator, machine_key, "remaining")
 
     @property
     def native_value(self) -> int | None:
-        """Return the state of the sensor."""
-        machine = self._get_machine_data()
-        if not machine:
+        m = self.machine
+        if m is None:
             return None
-        val = machine.get("remainingMinutes")
-        return val if val is not None else 0
+        return m.remaining if m.remaining is not None else (None if m.active else 0)
+
+
+class MachineFinishSensor(MieleLogicMachineEntity, SensorEntity):
+    """When the machine is done (only while it runs)."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, coordinator: MieleLogicCoordinator, machine_key: str) -> None:
+        super().__init__(coordinator, machine_key, "finish")
 
     @property
-    def extra_state_attributes(self) -> dict:
-        """Return the state attributes."""
-        machine = self._get_machine_data()
-        if not machine:
-            return {}
+    def native_value(self) -> dt.datetime | None:
+        if self.machine_key in self.coordinator.data.finish:
+            return self.coordinator.data.finish[self.machine_key]
+        return self.coordinator.tracker.finish_time(self.machine_key)
+
+
+# ------------------------------------------------------------- laundry
+
+
+class MyFinishSensor(MieleLogicEntity, SensorEntity):
+    """When your own laundry is done; empty when nothing of yours runs."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, coordinator: MieleLogicCoordinator) -> None:
+        super().__init__(coordinator, "my_finish")
+
+    @property
+    def native_value(self) -> dt.datetime | None:
+        times = self.coordinator.data.finish.values()
+        return max(times) if times else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data
         return {
-            "status": machine.get("status"),
-            "machine_number": machine.get("machineNumber"),
-            "is_mine": machine.get("isUserMachine", False),
-            "type": machine.get("unitName"),
+            "machines": [
+                {
+                    "machine": m.number,
+                    "name": m.name,
+                    "kind": m.kind,
+                    "remaining": m.remaining,
+                    "finish": data.finish[m.key].isoformat() if m.key in data.finish else None,
+                }
+                for m in data.my_active
+            ]
         }
-    
-    def _get_machine_data(self) -> dict | None:
-        """Find the specific machine data in the coordinator data."""
-        # We need to find the machine with our matching number
-        machines = self.coordinator.data.get("machines", [])
-        for machine in machines:
-            if machine["machineNumber"] == self.machine_number:
-                return machine
-        return None
 
 
-class MieleNextAvailableSensor(CoordinatorEntity[MielelogicCoordinator], SensorEntity):
-    """Sensor for next available slot of a specific type."""
+class ReservationsSensor(MieleLogicEntity, SensorEntity):
+    _attr_native_unit_of_measurement = "reservationer"
 
-    def __init__(self, coordinator: MielelogicCoordinator, machine_type: str):
-        super().__init__(coordinator)
-        self.machine_type = machine_type
-        self._attr_name = f"Next Available {machine_type}"
-        self._attr_unique_id = f"miele_next_available_{machine_type.lower()}"
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return device information."""
-        return DeviceInfo(
-            identifiers={(DOMAIN, "system")},
-            name="Mielelogic System",
-            manufacturer="Mielelogic",
-            model="API Proxy",
-        )
-
-    @property
-    def native_value(self) -> str | datetime | None:
-        """Return the state of the sensor."""
-        slots = self.coordinator.data.get("nextAvailableByType", {}).get(self.machine_type, [])
-        if not slots:
-            return "Available"
-        
-        # Assume slots are a list of objects with 'start' and 'end'
-        start_str = slots[0].get("start")
-        if start_str:
-            return dt_util.parse_datetime(start_str)
-        return "Available"
-
-    @property
-    def extra_state_attributes(self) -> dict:
-        """Return the state attributes."""
-        slots = self.coordinator.data.get("nextAvailableByType", {}).get(self.machine_type, [])
-        return {"slots": slots}
-
-
-class MieleUserReservationsSensor(CoordinatorEntity[MielelogicCoordinator], SensorEntity):
-    """Sensor for user's upcoming reservations."""
-
-    _attr_name = "Miele User Reservations"
-    _attr_unique_id = "miele_user_reservations"
-    _attr_icon = "mdi:calendar-clock"
-
-    def __init__(self, coordinator: MielelogicCoordinator):
-        super().__init__(coordinator)
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        """Return device information."""
-        return DeviceInfo(
-            identifiers={(DOMAIN, "system")},
-            name="Mielelogic System",
-            manufacturer="Mielelogic",
-            model="API Proxy",
-        )
+    def __init__(self, coordinator: MieleLogicCoordinator) -> None:
+        super().__init__(coordinator, "reservations")
 
     @property
     def native_value(self) -> int:
-        """Return the number of upcoming reservations."""
-        reservations = self.coordinator.data.get("userReservations", [])
-        return len(reservations)
+        return len(self.coordinator.data.reservations)
 
     @property
-    def extra_state_attributes(self) -> dict:
-        """Return the reservation details."""
+    def extra_state_attributes(self) -> dict[str, Any]:
+        data = self.coordinator.data
+        names = {m.number: m.name for m in data.machines.values()}
         return {
-            "reservations": self.coordinator.data.get("userReservations", [])
+            "max_reservations": data.max_reservations,
+            "reservations": [
+                {
+                    "machine": r.machine,
+                    "name": names.get(r.machine),
+                    "start": r.start.isoformat(),
+                    "end": r.end.isoformat(),
+                }
+                for r in data.reservations
+            ],
         }
+
+
+class NextReservationSensor(MieleLogicEntity, SensorEntity):
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, coordinator: MieleLogicCoordinator) -> None:
+        super().__init__(coordinator, "next_reservation")
+
+    def _next(self):
+        now = dt.datetime.now(dt.UTC)
+        return next((r for r in self.coordinator.data.reservations if r.end > now), None)
+
+    @property
+    def native_value(self) -> dt.datetime | None:
+        res = self._next()
+        return res.start if res else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        res = self._next()
+        if res is None:
+            return {}
+        names = {m.number: m.name for m in self.coordinator.data.machines.values()}
+        return {"machine": res.machine, "name": names.get(res.machine), "end": res.end.isoformat()}
+
+
+class NextAvailableSensor(MieleLogicEntity, SensorEntity):
+    """Next free time of at least N minutes for one machine type."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, coordinator: MieleLogicCoordinator, mtype: str) -> None:
+        slug = "".join(c if c.isalnum() else "_" for c in mtype.lower())
+        super().__init__(coordinator, f"next_available_{slug}")
+        self.mtype = mtype
+        self._attr_translation_key = "next_available"
+        self._attr_translation_placeholders = {"type": mtype}
+
+    @property
+    def native_value(self) -> dt.datetime | None:
+        windows = self.coordinator.data.next_by_type.get(self.mtype) or []
+        return windows[0].start if windows else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        windows = self.coordinator.data.next_by_type.get(self.mtype) or []
+        attrs: dict[str, Any] = {"windows": [w.as_dict() for w in windows]}
+        if windows:
+            attrs["end"] = windows[0].end.isoformat()
+            attrs["machine"] = windows[0].machine
+            attrs["minutes"] = windows[0].minutes
+        return attrs
+
+
+class FreeWindowsSensor(MieleLogicEntity, SensorEntity):
+    """How many long free windows there are (the ones you get notified about)."""
+
+    _attr_native_unit_of_measurement = "vinduer"
+
+    def __init__(self, coordinator: MieleLogicCoordinator) -> None:
+        super().__init__(coordinator, "free_windows")
+
+    @property
+    def native_value(self) -> int:
+        return len(self.coordinator.data.notify_windows)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"windows": [w.as_dict() for w in self.coordinator.data.notify_windows[:20]]}
