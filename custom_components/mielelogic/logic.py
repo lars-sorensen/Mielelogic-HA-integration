@@ -361,6 +361,8 @@ def free_windows(
     until the machine's next reservation. A slot happening right now only counts
     if the machine is actually free right now.
     """
+    # Whole minutes, so a window that is open now doesn't change on every poll.
+    now = now.replace(second=0, microsecond=0)
     by_number = {m.number: m for m in machines.values() if m.laundry == laundry}
     tables = (timetable or {}).get("MachineTimeTables") or {}
     if isinstance(tables, list):
