@@ -3,7 +3,8 @@ blueprint:
   description: >
     Tænd kontakten "Vagthund: find ledig tid", og få besked så snart der er
     en ledig tid på mindst 1,2 time (indstillingen for lange vinduer) inden
-    for de næste 48 timer. Beskeden har en Book-knap. Vagthunden slukker
+    for de næste 48 timer. Beskeden har en Book-knap, eller tiden bookes
+    automatisk, hvis du slår det til; så får du en Annuller-knap i stedet. Vagthunden slukker
     selv, når den har fundet en tid, eller efter 48 timer.
   domain: automation
   input:
@@ -12,6 +13,14 @@ blueprint:
       selector:
         device:
           integration: mobile_app
+    auto_book:
+      name: Book automatisk
+      description: >
+        Book den fundne tid med det samme. Beskeden får så en Annuller-knap
+        i stedet for en Book-knap.
+      default: false
+      selector:
+        boolean:
     open_path:
       name: Åbn ved tryk på beskeden
       description: Dashboard-sti (fx /dashboard-diverse/vaskeri) eller en fuld adresse (fx https://www.mielelogic.com), der åbnes, når du trykker på beskeden.
@@ -22,6 +31,7 @@ mode: queued
 max: 10
 variables:
   open_path: !input open_path
+  auto_book: !input auto_book
 trigger:
   - trigger: event
     id: found
@@ -30,15 +40,53 @@ trigger:
     id: expired
     event_type: mielelogic_watchdog_expired
   - trigger: event
-    id: book
+    id: action
     event_type: mobile_app_notification_action
 condition:
   - condition: template
     value_template: >
-      {{ trigger.id != 'book' or (trigger.event.data.action is string and
-         trigger.event.data.action.startswith('MIELELOGIC_WD_BOOK|')) }}
+      {{ trigger.id != 'action' or (trigger.event.data.action is string and
+         (trigger.event.data.action.startswith('MIELELOGIC_WD_BOOK|') or
+          trigger.event.data.action.startswith('MIELELOGIC_WD_CANCEL|'))) }}
 action:
   - choose:
+      - conditions: "{{ trigger.id == 'found' and auto_book }}"
+        sequence:
+          - variables:
+              w: "{{ trigger.event.data }}"
+          - action: mielelogic.book
+            continue_on_error: true
+            data:
+              machine: "{{ w.machine }}"
+              start: "{{ w.start }}"
+            response_variable: booking
+          - if: "{{ booking is defined and booking.machine is defined }}"
+            then:
+              - domain: mobile_app
+                type: notify
+                device_id: !input notify_device
+                title: "✅ Vasketid booket"
+                message: >
+                  {% set s = as_datetime(booking.start) | as_local %}{% set e = as_datetime(booking.end) | as_local %}
+                  Maskine {{ booking.machine }}
+                  {{ 'i dag' if s.date() == now().date() else ('i morgen' if s.date() == (now() + timedelta(days=1)).date() else s.strftime('%d/%m')) }}
+                  kl. {{ s.strftime('%H:%M') }}–{{ e.strftime('%H:%M') }}.
+                data:
+                  url: "{{ open_path }}"
+                  clickAction: "{{ open_path }}"
+                  actions:
+                    - action: "MIELELOGIC_WD_CANCEL|{{ booking.machine }}|{{ booking.start }}"
+                      title: Annuller
+                      destructive: true
+            else:
+              - domain: mobile_app
+                type: notify
+                device_id: !input notify_device
+                title: "⚠️ Booking fejlede"
+                message: Tiden kunne ikke bookes. Måske har en anden taget den.
+                data:
+                  url: "{{ open_path }}"
+                  clickAction: "{{ open_path }}"
       - conditions: "{{ trigger.id == 'found' }}"
         sequence:
           - variables:
@@ -74,11 +122,58 @@ action:
             data:
               url: "{{ open_path }}"
               clickAction: "{{ open_path }}"
-      - conditions: "{{ trigger.id == 'book' }}"
+      - conditions: "{{ trigger.event.data.action is defined and trigger.event.data.action.startswith('MIELELOGIC_WD_BOOK|') }}"
         sequence:
           - variables:
               parts: "{{ trigger.event.data.action.split('|') }}"
           - action: mielelogic.book
+            continue_on_error: true
             data:
               machine: "{{ parts[1] | int }}"
               start: "{{ parts[2] }}"
+            response_variable: booking
+          - if: "{{ booking is defined and booking.machine is defined }}"
+            then:
+              - domain: mobile_app
+                type: notify
+                device_id: !input notify_device
+                title: "✅ Vasketid booket"
+                message: >
+                  {% set s = as_datetime(booking.start) | as_local %}{% set e = as_datetime(booking.end) | as_local %}
+                  Maskine {{ booking.machine }}
+                  {{ 'i dag' if s.date() == now().date() else ('i morgen' if s.date() == (now() + timedelta(days=1)).date() else s.strftime('%d/%m')) }}
+                  kl. {{ s.strftime('%H:%M') }}–{{ e.strftime('%H:%M') }}.
+                data:
+                  url: "{{ open_path }}"
+                  clickAction: "{{ open_path }}"
+                  actions:
+                    - action: "MIELELOGIC_WD_CANCEL|{{ booking.machine }}|{{ booking.start }}"
+                      title: Annuller
+                      destructive: true
+            else:
+              - domain: mobile_app
+                type: notify
+                device_id: !input notify_device
+                title: "⚠️ Booking fejlede"
+                message: Tiden kunne ikke bookes. Måske har en anden taget den.
+                data:
+                  url: "{{ open_path }}"
+                  clickAction: "{{ open_path }}"
+      - conditions: "{{ trigger.event.data.action is defined and trigger.event.data.action.startswith('MIELELOGIC_WD_CANCEL|') }}"
+        sequence:
+          - variables:
+              parts: "{{ trigger.event.data.action.split('|') }}"
+          - action: mielelogic.cancel
+            data:
+              machine: "{{ parts[1] | int }}"
+              start: "{{ parts[2] }}"
+          - domain: mobile_app
+            type: notify
+            device_id: !input notify_device
+            title: "🗑️ Vasketid annulleret"
+            message: >
+              {% set s = as_datetime(parts[2]) | as_local %}
+              Maskine {{ parts[1] }} kl. {{ s.strftime('%H:%M') }} er givet fri igen.
+            data:
+              url: "{{ open_path }}"
+              clickAction: "{{ open_path }}"
