@@ -32,6 +32,8 @@ from .const import (
     DOMAIN,
     EVENT_FREE_WINDOW,
     EVENT_LAUNDRY_FINISHED,
+    EVENT_WATCHDOG_EXPIRED,
+    EVENT_WATCHDOG_FOUND,
     FAST_INTERVAL,
     MAX_ERROR_BACKOFF,
     NIGHT_HOURS,
@@ -40,6 +42,10 @@ from .const import (
     PLANNING_REFRESH,
     RATE_LIMIT_BACKOFF,
     SOON_RESERVATION,
+    WATCHDOG_HORIZON,
+    WATCHDOG_INTERVAL,
+    WATCHDOG_MAX_DURATION,
+    WATCHDOG_NIGHT_INTERVAL,
 )
 from .logic import (
     Machine,
@@ -70,6 +76,8 @@ class MieleLogicData:
     timetable: dict[str, Any] = field(default_factory=dict)
     next_by_type: dict[str, list[Window]] = field(default_factory=dict)
     notify_windows: list[Window] = field(default_factory=list)
+    watchdog_until: dt.datetime | None = None
+    watchdog_found: Window | None = None
     states_updated: dt.datetime | None = None
     planning_updated: dt.datetime | None = None
 
@@ -115,6 +123,42 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
     def _option(self, key: str, default: int) -> int:
         return int(self.config_entry.options.get(key, default))
 
+    # ----------------------------------------------------------- watchdog
+
+    @property
+    def watchdog_active(self) -> bool:
+        return self._data.watchdog_until is not None
+
+    def start_watchdog(self, until: dt.datetime | None = None) -> None:
+        """Look for a free window every couple of minutes until one shows up."""
+        self._data.watchdog_until = until or dt_util.now() + WATCHDOG_MAX_DURATION
+        self._data.watchdog_found = None
+        self._planning_dirty = True
+
+    def stop_watchdog(self) -> None:
+        self._data.watchdog_until = None
+
+    def _check_watchdog(self, now: dt.datetime, windows: list[Window]) -> None:
+        data = self._data
+        if data.watchdog_until is None:
+            return
+        found = [w for w in windows if w.start <= now + WATCHDOG_HORIZON]
+        if found:
+            first = found[0]
+            data.watchdog_found = first
+            data.watchdog_until = None
+            self.hass.bus.async_fire(
+                EVENT_WATCHDOG_FOUND,
+                {
+                    **first.as_dict(),
+                    "laundry": self.laundry,
+                    "alternatives": [w.as_dict() for w in found[1:4]],
+                },
+            )
+        elif now >= data.watchdog_until:
+            data.watchdog_until = None
+            self.hass.bus.async_fire(EVENT_WATCHDOG_EXPIRED, {"laundry": self.laundry})
+
     def request_planning_refresh(self) -> None:
         """Make the next update fetch timetable and reservations."""
         self._planning_dirty = True
@@ -148,6 +192,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
                 or self._last_planning is None
                 or now - self._last_planning >= PLANNING_REFRESH
                 or finished
+                or self.watchdog_active
             ):
                 await self._async_refresh_planning(now, tz)
         except MieleLogicAuthError as err:
@@ -213,6 +258,10 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             # Don't compare against an empty answer; it would look like
             # everything just became free.
             return
+        self._check_watchdog(
+            now,
+            free_windows(data.timetable, data.machines, self.laundry, now, tz, notify_min),
+        )
         for window in new_windows(self._previous_notify, notify):
             self.hass.bus.async_fire(
                 EVENT_FREE_WINDOW, {**window.as_dict(), "laundry": self.laundry}
@@ -226,6 +275,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         for res in data.reservations:
             if res.start - SOON_RESERVATION <= now <= res.end:
                 return FAST_INTERVAL
+        if self.watchdog_active:
+            return WATCHDOG_NIGHT_INTERVAL if now.hour in NIGHT_HOURS else WATCHDOG_INTERVAL
         if now.hour in NIGHT_HOURS:
             return max(NIGHT_INTERVAL, self._normal_interval(self.config_entry))
         return self._normal_interval(self.config_entry)

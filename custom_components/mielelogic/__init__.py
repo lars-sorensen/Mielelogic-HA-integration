@@ -17,7 +17,7 @@ from .api import MieleLogicClient, MieleLogicError
 from .const import CONF_SCOPE, DOMAIN, SERVICE_BOOK, SERVICE_CANCEL, SERVICE_REFRESH
 from .coordinator import MieleLogicConfigEntry, MieleLogicCoordinator
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SENSOR, Platform.SWITCH]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 ATTR_ENTRY = "config_entry_id"

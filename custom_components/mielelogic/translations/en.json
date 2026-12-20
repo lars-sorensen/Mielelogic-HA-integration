@@ -99,6 +99,11 @@
       "reservations_calendar": {
         "name": "Reservations"
       }
+    },
+    "switch": {
+      "watchdog": {
+        "name": "Watchdog: find free time"
+      }
     }
   },
   "services": {

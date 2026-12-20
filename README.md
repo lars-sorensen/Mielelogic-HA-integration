@@ -24,11 +24,24 @@ direkte med MieleLogic, så der er ingen proxy imellem, der kan gå ned.
 - *Mine reservationer*, *Næste reservation* og en kalender med dine
   reservationer.
 
+**Vagthund (akut vasketid)**
+- Kontakten *Vagthund: find ledig tid*. Når du tænder den, kigger integrationen
+  efter en ledig tid på mindst 1,2 time inden for de næste 48 timer. Den tjekker
+  hvert 2. minut om dagen og hvert 10. minut om natten.
+- Findes der allerede en ledig tid, når du tænder den, får du besked med det
+  samme. Ellers får du besked, så snart en tid bliver ledig.
+- Den slukker selv, når den har fundet en tid, eller efter 48 timer. Den
+  overlever en genstart af HA.
+- Blueprintet `watchdog.yaml` sender beskeden med en Book-knap.
+
 **Hændelser**
 - `mielelogic_free_window` kommer, når et nyt ledigt vindue dukker op, fx
   fordi nogen har aflyst. Et vindue, der bare er blevet længere, tæller ikke
   som nyt, og du får ikke en byge af beskeder efter en genstart.
 - `mielelogic_laundry_finished` kommer, når en af dine kørsler er færdig.
+- `mielelogic_watchdog_found` og `mielelogic_watchdog_expired` kommer fra
+  vagthunden: den første, når den har fundet en tid, den anden, når den har
+  givet op efter 48 timer.
 
 **Services**
 - `mielelogic.book` med `machine` eller `machine_type` og `start`. Bookingen
@@ -83,6 +96,8 @@ GitHub-URL, eller kopiér dem til `config/blueprints/automation/mielelogic/`.
   igen, når den er færdig.
 - **free_window.yaml**: giver besked om nye ledige vinduer, med filter på
   maskintype og klokkeslæt. Beskeden har en **Book**-knap.
+- **watchdog.yaml**: giver besked, når vagthunden finder en tid. Beskeden har
+  en **Book**-knap.
 
 ## Fejlsøgning
 
