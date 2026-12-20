@@ -19,7 +19,8 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
-          ignore: brands
+          # description, topics and license only matter for the HACS default list.
+          ignore: brands description topics license
 
   tests:
     runs-on: ubuntu-latest
