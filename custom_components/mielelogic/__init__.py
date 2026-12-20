@@ -14,6 +14,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
 from .api import MieleLogicClient, MieleLogicError
+from .blueprints import async_install_blueprints
 from .const import CONF_SCOPE, DOMAIN, SERVICE_BOOK, SERVICE_CANCEL, SERVICE_REFRESH
 from .coordinator import MieleLogicConfigEntry, MieleLogicCoordinator
 
@@ -44,7 +45,8 @@ REFRESH_SCHEMA = vol.Schema({vol.Optional(ATTR_ENTRY): cv.string})
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register services once."""
+    """Register services and install the bundled blueprints once."""
+    await async_install_blueprints(hass)
 
     def _coordinator(call: ServiceCall) -> MieleLogicCoordinator:
         entries = [
