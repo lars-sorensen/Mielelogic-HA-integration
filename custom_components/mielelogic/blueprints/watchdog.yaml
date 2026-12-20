@@ -27,10 +27,22 @@ blueprint:
       default: /lovelace
       selector:
         text:
-mode: queued
+    clear_after:
+      name: Fjern beskeden efter
+      description: >
+        Beskeden forsvinder igen efter så mange minutter, eller når tiden er
+        startet, hvis det kommer først. 0 = beskeden bliver liggende.
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 1440
+          unit_of_measurement: min
+mode: parallel
 max: 10
 variables:
   open_path: !input open_path
+  clear_after: !input clear_after
   auto_book: !input auto_book
 trigger:
   - trigger: event
@@ -91,6 +103,7 @@ action:
         sequence:
           - variables:
               w: "{{ trigger.event.data }}"
+              tag: "mielelogic-wd-{{ w.machine }}-{{ w.start }}"
           - domain: mobile_app
             type: notify
             device_id: !input notify_device
@@ -107,6 +120,7 @@ action:
             data:
               url: "{{ open_path }}"
               clickAction: "{{ open_path }}"
+              tag: "{{ tag }}"
               push:
                 interruption-level: time-sensitive
               actions:
@@ -115,6 +129,18 @@ action:
                   destructive: true
                 - action: "MIELELOGIC_WD_BOOK|{{ w.machine }}|{{ w.start }}"
                   title: Book
+          - if: "{{ clear_after | int(0) > 0 }}"
+            then:
+              - delay:
+                  seconds: >
+                    {% set until_start = (as_datetime(w.start) - now()).total_seconds() %}
+                    {{ [clear_after | int(0) * 60, [until_start, 0] | max] | min | int }}
+              - domain: mobile_app
+                type: notify
+                device_id: !input notify_device
+                message: clear_notification
+                data:
+                  tag: "{{ tag }}"
       - conditions: "{{ trigger.id == 'expired' }}"
         sequence:
           - domain: mobile_app

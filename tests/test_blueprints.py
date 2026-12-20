@@ -18,6 +18,8 @@ BLUEPRINTS = Path(__file__).parent.parent / "custom_components" / "mielelogic" /
         ("watchdog", {"notify_device": "abc"}),
         ("watchdog", {"notify_device": "abc", "auto_book": True, "open_path": "https://www.mielelogic.com"}),
         ("free_window", {"notify_device": "abc"}),
+        ("free_window", {"notify_device": "abc", "clear_after": 60}),
+        ("watchdog", {"notify_device": "abc", "clear_after": 60}),
         ("laundry_done", {"notify_device": "abc", "finish_sensor": "sensor.x"}),
     ],
 )
