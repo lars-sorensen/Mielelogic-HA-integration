@@ -110,6 +110,9 @@ action:
               push:
                 interruption-level: time-sensitive
               actions:
+                - action: MIELELOGIC_DISMISS
+                  title: Annuller
+                  destructive: true
                 - action: "MIELELOGIC_WD_BOOK|{{ w.machine }}|{{ w.start }}"
                   title: Book
       - conditions: "{{ trigger.id == 'expired' }}"
