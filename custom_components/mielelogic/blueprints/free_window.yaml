@@ -58,15 +58,16 @@ action:
         sequence:
           - variables:
               w: "{{ trigger.event.data }}"
-              start: "{{ as_datetime(w.start) | as_local }}"
-              end: "{{ as_datetime(w.end) | as_local }}"
           - domain: mobile_app
             type: notify
             device_id: !input notify_device
             title: "🫧 Ledig tid: {{ w.type }}"
             message: >
+              {% set start = as_datetime(w.start) | as_local %}
+              {% set end = as_datetime(w.end) | as_local %}
+              {% set days = ['man', 'tir', 'ons', 'tor', 'fre', 'lør', 'søn'] %}
               {{ w.machine_name }} {{ w.machine }} er ledig
-              {{ start.strftime('%a %d/%m kl. %H:%M') }}–{{ end.strftime('%H:%M') }}
+              {{ days[start.weekday()] }} {{ start.strftime('%d/%m kl. %H:%M') }}–{{ end.strftime('%H:%M') }}
               ({{ (w.minutes / 60) | round(1) }} t).
             data:
               tag: "mielelogic-{{ w.machine }}-{{ w.start }}"
