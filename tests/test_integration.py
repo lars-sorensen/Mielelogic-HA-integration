@@ -240,12 +240,14 @@ async def test_watchdog(
 
 
 async def test_blueprints_installed(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    import shutil
     from pathlib import Path
 
     from homeassistant.setup import async_setup_component
 
-    assert await async_setup_component(hass, DOMAIN, {})
     target = Path(hass.config.path("blueprints", "automation", DOMAIN))
+    shutil.rmtree(target, ignore_errors=True)
+    assert await async_setup_component(hass, DOMAIN, {})
     assert sorted(p.name for p in target.glob("*.yaml")) == [
         "free_window.yaml", "laundry_done.yaml", "watchdog.yaml",
     ]
@@ -256,3 +258,4 @@ async def test_blueprints_installed(hass: HomeAssistant, aioclient_mock: Aiohttp
     await async_install_blueprints(hass)
     assert (target / "mine.yaml").read_text() == "x"
     assert (target / "watchdog.yaml").read_text() != "old"
+    shutil.rmtree(target, ignore_errors=True)

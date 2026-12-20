@@ -35,14 +35,14 @@ action:
         sequence:
           - variables:
               w: "{{ trigger.event.data }}"
-              start: "{{ as_datetime(w.start) | as_local }}"
-              end: "{{ as_datetime(w.end) | as_local }}"
-              days: ['man', 'tir', 'ons', 'tor', 'fre', 'lør', 'søn']
           - domain: mobile_app
             type: notify
             device_id: !input notify_device
             title: "🐕 Ledig vasketid fundet"
             message: >
+              {% set start = as_datetime(w.start) | as_local %}
+              {% set end = as_datetime(w.end) | as_local %}
+              {% set days = ['man', 'tir', 'ons', 'tor', 'fre', 'lør', 'søn'] %}
               {{ w.machine_name }} {{ w.machine }}
               {{ 'i dag' if start.date() == now().date() else ('i morgen' if start.date() == (now() + timedelta(days=1)).date() else days[start.weekday()]) }}
               kl. {{ start.strftime('%H:%M') }}–{{ end.strftime('%H:%M') }}
