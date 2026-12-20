@@ -1,11 +1,12 @@
 {
-    "domain": "mielelogic",
-    "name": "Mielelogic",
-    "codeowners": [],
-    "config_flow": true,
-    "dependencies": [],
-    "documentation": "https://github.com/lars-sorensen/Mielelogic-HA-integration",
-    "iot_class": "local_polling",
-    "requirements": [],
-    "version": "1.0.0"
+  "domain": "mielelogic",
+  "name": "MieleLogic",
+  "codeowners": ["@lars-sorensen"],
+  "config_flow": true,
+  "documentation": "https://github.com/lars-sorensen/Mielelogic-HA-integration",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/lars-sorensen/Mielelogic-HA-integration/issues",
+  "requirements": [],
+  "version": "2.0.0"
 }

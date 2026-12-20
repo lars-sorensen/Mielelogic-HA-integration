@@ -1,0 +1,83 @@
+blueprint:
+  name: MieleLogic – besked om nyt ledigt vindue
+  description: >
+    Besked når der dukker et nyt ledigt vindue op (fx fordi nogen har aflyst),
+    som er mindst så langt som du har sat i integrationens indstillinger
+    (standard 72 min, altså 1,2 time). Beskeden har en knap, der booker
+    vinduets første slot med det samme.
+  domain: automation
+  input:
+    notify_device:
+      name: Telefon
+      selector:
+        device:
+          integration: mobile_app
+    machine_types:
+      name: Maskintyper (tom = alle)
+      description: Fx Klatvask. Skriv navnene som de står i MieleLogic.
+      default: []
+      selector:
+        text:
+          multiple: true
+    from_hour:
+      name: Kun vinduer der starter fra kl.
+      default: 7
+      selector:
+        number: {min: 0, max: 23}
+    to_hour:
+      name: …og senest kl.
+      default: 21
+      selector:
+        number: {min: 0, max: 23}
+mode: queued
+max: 20
+variables:
+  machine_types: !input machine_types
+  from_hour: !input from_hour
+  to_hour: !input to_hour
+trigger:
+  - trigger: event
+    id: window
+    event_type: mielelogic_free_window
+  - trigger: event
+    id: book
+    event_type: mobile_app_notification_action
+condition:
+  - condition: template
+    value_template: >
+      {% if trigger.id == 'window' %}
+        {% set start = as_datetime(trigger.event.data.start) | as_local %}
+        {{ (machine_types | length == 0 or trigger.event.data.type in machine_types)
+           and from_hour <= start.hour <= to_hour }}
+      {% else %}
+        {{ trigger.event.data.action is string and trigger.event.data.action.startswith('MIELELOGIC_BOOK|') }}
+      {% endif %}
+action:
+  - choose:
+      - conditions: "{{ trigger.id == 'window' }}"
+        sequence:
+          - variables:
+              w: "{{ trigger.event.data }}"
+              start: "{{ as_datetime(w.start) | as_local }}"
+              end: "{{ as_datetime(w.end) | as_local }}"
+          - domain: mobile_app
+            type: notify
+            device_id: !input notify_device
+            title: "🫧 Ledig tid: {{ w.type }}"
+            message: >
+              {{ w.machine_name }} {{ w.machine }} er ledig
+              {{ start.strftime('%a %d/%m kl. %H:%M') }}–{{ end.strftime('%H:%M') }}
+              ({{ (w.minutes / 60) | round(1) }} t).
+            data:
+              tag: "mielelogic-{{ w.machine }}-{{ w.start }}"
+              actions:
+                - action: "MIELELOGIC_BOOK|{{ w.machine }}|{{ w.start }}"
+                  title: Book
+      - conditions: "{{ trigger.id == 'book' }}"
+        sequence:
+          - variables:
+              parts: "{{ trigger.event.data.action.split('|') }}"
+          - action: mielelogic.book
+            data:
+              machine: "{{ parts[1] | int }}"
+              start: "{{ parts[2] }}"

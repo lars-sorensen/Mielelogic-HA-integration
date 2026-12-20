@@ -1,0 +1,156 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "MieleLogic",
+        "description": "Log ind med din MieleLogic-konto (den samme som på mielelogic.com).",
+        "data": {
+          "username": "Brugernavn",
+          "password": "Adgangskode",
+          "scope": "Land"
+        }
+      },
+      "laundry": {
+        "title": "Vælg vaskeri",
+        "data": {
+          "laundry": "Vaskeri"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Log ind igen",
+        "description": "MieleLogic afviste login for {username}. Skriv adgangskoden igen.",
+        "data": {
+          "password": "Adgangskode"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Forkert brugernavn eller adgangskode",
+      "cannot_connect": "Kunne ikke få forbindelse til MieleLogic",
+      "no_laundries": "Kontoen har ingen vaskerier",
+      "unknown": "Uventet fejl"
+    },
+    "abort": {
+      "already_configured": "Vaskeriet er allerede sat op",
+      "reauth_successful": "Logget ind igen"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Indstillinger",
+        "data": {
+          "scan_minutes": "Hent hvert (minutter, når intet af dit kører)",
+          "next_available_min_minutes": "'Næste ledige' kræver mindst (minutter)",
+          "notify_min_minutes": "Giv besked om ledige vinduer på mindst (minutter)",
+          "notify_horizon_hours": "Kun vinduer inden for (timer)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "idle": "Ledig",
+          "running": "Kører",
+          "reserved": "Reserveret",
+          "busy": "I brug",
+          "closed": "Lukket",
+          "disabled": "Ude af drift",
+          "unknown": "Ukendt"
+        }
+      },
+      "remaining": {
+        "name": "Resttid"
+      },
+      "finish": {
+        "name": "Færdig"
+      },
+      "my_finish": {
+        "name": "Min vask færdig"
+      },
+      "reservations": {
+        "name": "Mine reservationer"
+      },
+      "next_reservation": {
+        "name": "Næste reservation"
+      },
+      "next_available": {
+        "name": "Næste ledige {type}"
+      },
+      "free_windows": {
+        "name": "Lange ledige vinduer"
+      }
+    },
+    "binary_sensor": {
+      "running": {
+        "name": "Kører"
+      },
+      "mine": {
+        "name": "Min vask"
+      },
+      "my_laundry_active": {
+        "name": "Min vask kører"
+      }
+    },
+    "calendar": {
+      "reservations_calendar": {
+        "name": "Reservationer"
+      }
+    }
+  },
+  "services": {
+    "book": {
+      "name": "Book tid",
+      "description": "Book det ledige slot, der indeholder starttidspunktet.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Vaskeri",
+          "description": "Kun nødvendigt med flere vaskerier."
+        },
+        "machine": {
+          "name": "Maskine",
+          "description": "Maskinnummer."
+        },
+        "machine_type": {
+          "name": "Maskintype",
+          "description": "Fx Klatvask. Bruges hvis maskine ikke er angivet; første ledige vælges."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Et tidspunkt inden for slottet."
+        }
+      }
+    },
+    "cancel": {
+      "name": "Aflys reservation",
+      "description": "Aflys din reservation på maskinen.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Vaskeri",
+          "description": "Kun nødvendigt med flere vaskerier."
+        },
+        "machine": {
+          "name": "Maskine",
+          "description": "Maskinnummer."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Et tidspunkt inden for reservationen."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Opdater nu",
+      "description": "Hent status, tidsplan og reservationer med det samme.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Vaskeri",
+          "description": "Kun nødvendigt med flere vaskerier."
+        }
+      }
+    }
+  }
+}

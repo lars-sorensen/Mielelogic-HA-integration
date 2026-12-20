@@ -1,0 +1,156 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "MieleLogic",
+        "description": "Sign in with your MieleLogic account (the one you use on mielelogic.com).",
+        "data": {
+          "username": "Username",
+          "password": "Password",
+          "scope": "Country"
+        }
+      },
+      "laundry": {
+        "title": "Choose laundry",
+        "data": {
+          "laundry": "Laundry"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "MieleLogic rejected the login for {username}. Enter the password again.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Wrong username or password",
+      "cannot_connect": "Could not connect to MieleLogic",
+      "no_laundries": "The account has no laundries",
+      "unknown": "Unexpected error"
+    },
+    "abort": {
+      "already_configured": "This laundry is already set up",
+      "reauth_successful": "Signed in again"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Settings",
+        "data": {
+          "scan_minutes": "Poll every (minutes, when nothing of yours runs)",
+          "next_available_min_minutes": "'Next available' needs at least (minutes)",
+          "notify_min_minutes": "Notify about free windows of at least (minutes)",
+          "notify_horizon_hours": "Only windows within (hours)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Status",
+        "state": {
+          "idle": "Idle",
+          "running": "Running",
+          "reserved": "Reserved",
+          "busy": "In use",
+          "closed": "Closed",
+          "disabled": "Disabled",
+          "unknown": "Unknown"
+        }
+      },
+      "remaining": {
+        "name": "Time remaining"
+      },
+      "finish": {
+        "name": "Finishes"
+      },
+      "my_finish": {
+        "name": "My laundry finishes"
+      },
+      "reservations": {
+        "name": "My reservations"
+      },
+      "next_reservation": {
+        "name": "Next reservation"
+      },
+      "next_available": {
+        "name": "Next available {type}"
+      },
+      "free_windows": {
+        "name": "Long free windows"
+      }
+    },
+    "binary_sensor": {
+      "running": {
+        "name": "Running"
+      },
+      "mine": {
+        "name": "My laundry"
+      },
+      "my_laundry_active": {
+        "name": "My laundry running"
+      }
+    },
+    "calendar": {
+      "reservations_calendar": {
+        "name": "Reservations"
+      }
+    }
+  },
+  "services": {
+    "book": {
+      "name": "Book slot",
+      "description": "Book the free slot that contains the start time.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Laundry",
+          "description": "Only needed with several laundries."
+        },
+        "machine": {
+          "name": "Machine",
+          "description": "Machine number."
+        },
+        "machine_type": {
+          "name": "Machine type",
+          "description": "E.g. Klatvask. Used when no machine is given; the first free one is picked."
+        },
+        "start": {
+          "name": "Start",
+          "description": "A time inside the slot."
+        }
+      }
+    },
+    "cancel": {
+      "name": "Cancel reservation",
+      "description": "Cancel your reservation on the machine.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Laundry",
+          "description": "Only needed with several laundries."
+        },
+        "machine": {
+          "name": "Machine",
+          "description": "Machine number."
+        },
+        "start": {
+          "name": "Start",
+          "description": "A time inside the reservation."
+        }
+      }
+    },
+    "refresh": {
+      "name": "Refresh now",
+      "description": "Fetch status, timetable and reservations now.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Laundry",
+          "description": "Only needed with several laundries."
+        }
+      }
+    }
+  }
+}

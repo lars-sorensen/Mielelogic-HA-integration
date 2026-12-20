@@ -1,52 +1,68 @@
+"""Binary sensors."""
+
 from __future__ import annotations
 
-from typing import cast
+from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from homeassistant.components.binary_sensor import BinarySensorEntity
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from .coordinator import MieleLogicConfigEntry, MieleLogicCoordinator
+from .entity import MieleLogicEntity, MieleLogicMachineEntity
 
-from .const import DOMAIN
-from .coordinator import MielelogicCoordinator
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: MieleLogicConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up Mielelogic binary sensors."""
-    coordinator: MielelogicCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry.runtime_data
+    known: set[str] = set()
+    async_add_entities([MyLaundryActive(coordinator)])
 
-    entities: list[BinarySensorEntity] = [MieleLaundryActiveSensor(coordinator)]
+    @callback
+    def _add_new() -> None:
+        new = []
+        for key in coordinator.data.machines:
+            if key not in known:
+                known.add(key)
+                new += [MachineRunning(coordinator, key), MachineMine(coordinator, key)]
+        if new:
+            async_add_entities(new)
 
-    async_add_entities(entities)
+    _add_new()
+    entry.async_on_unload(coordinator.async_add_listener(_add_new))
 
 
+class MachineRunning(MieleLogicMachineEntity, BinarySensorEntity):
+    _attr_device_class = BinarySensorDeviceClass.RUNNING
 
-
-class MieleLaundryActiveSensor(CoordinatorEntity[MielelogicCoordinator], BinarySensorEntity):
-    """Binary sensor for global laundry activity."""
-
-    _attr_name = "Miele Laundry Active"
-    _attr_unique_id = "miele_laundry_active"
+    def __init__(self, coordinator: MieleLogicCoordinator, key: str) -> None:
+        super().__init__(coordinator, key, "running")
 
     @property
-    def device_info(self) -> DeviceInfo:
-        """Return device information."""
-        return DeviceInfo(
-            identifiers={(DOMAIN, "system")},
-            name="Mielelogic System",
-            manufacturer="Mielelogic",
-            model="API Proxy",
-        )
+    def is_on(self) -> bool | None:
+        return self.machine.active if self.machine else None
+
+
+class MachineMine(MieleLogicMachineEntity, BinarySensorEntity):
+    """On while this machine runs your laundry."""
+
+    def __init__(self, coordinator: MieleLogicCoordinator, key: str) -> None:
+        super().__init__(coordinator, key, "mine")
 
     @property
     def is_on(self) -> bool:
-        """Return true if any laundry is active."""
-        return self.coordinator.data.get("hasActiveLaundry", False)
+        return self.machine_key in self.coordinator.data.mine
 
 
+class MyLaundryActive(MieleLogicEntity, BinarySensorEntity):
+    """On while any of your laundry runs."""
 
+    _attr_device_class = BinarySensorDeviceClass.RUNNING
+
+    def __init__(self, coordinator: MieleLogicCoordinator) -> None:
+        super().__init__(coordinator, "my_laundry_active")
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.data.my_active)

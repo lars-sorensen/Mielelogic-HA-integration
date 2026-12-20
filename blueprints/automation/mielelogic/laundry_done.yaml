@@ -1,0 +1,60 @@
+blueprint:
+  name: MieleLogic – min vask er snart færdig / færdig
+  description: >
+    Besked X minutter før din egen vask eller tørring er færdig, og når den
+    er færdig. Bygger på sensoren "Min vask færdig" og hændelsen
+    mielelogic_laundry_finished, så den virker uanset hvor mange maskiner du har.
+  domain: automation
+  input:
+    finish_sensor:
+      name: 'Sensoren "Min vask færdig"'
+      selector:
+        entity:
+          filter:
+            integration: mielelogic
+            domain: sensor
+            device_class: timestamp
+    notify_device:
+      name: Telefon
+      selector:
+        device:
+          integration: mobile_app
+    minutes_before:
+      name: Minutter før
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 30
+          unit_of_measurement: min
+mode: queued
+variables:
+  minutes_before: !input minutes_before
+  finish_sensor: !input finish_sensor
+trigger:
+  - trigger: template
+    id: soon
+    value_template: >
+      {% set f = states(finish_sensor) %}
+      {{ f not in ['unknown', 'unavailable', 'none', ''] and
+         as_timestamp(f, 0) - as_timestamp(now()) <= minutes_before * 60 }}
+  - trigger: event
+    id: done
+    event_type: mielelogic_laundry_finished
+action:
+  - choose:
+      - conditions: "{{ trigger.id == 'soon' }}"
+        sequence:
+          - domain: mobile_app
+            type: notify
+            device_id: !input notify_device
+            title: "🧺 Snart færdig"
+            message: >
+              Din vask er færdig ca. kl. {{ as_timestamp(states(finish_sensor)) | timestamp_custom('%H:%M') }}.
+      - conditions: "{{ trigger.id == 'done' }}"
+        sequence:
+          - domain: mobile_app
+            type: notify
+            device_id: !input notify_device
+            title: "✅ Færdig"
+            message: "{{ trigger.event.data.machine_name }} {{ trigger.event.data.machine }} er færdig."
