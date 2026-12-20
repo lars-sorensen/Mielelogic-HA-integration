@@ -31,7 +31,7 @@ blueprint:
         number: {min: 0, max: 23}
     open_path:
       name: Åbn ved tryk på beskeden
-      description: Dashboard-sti der åbnes, når du trykker på beskeden, fx /dashboard-diverse/vaskeri.
+      description: Dashboard-sti (fx /dashboard-diverse/vaskeri) eller en fuld adresse (fx https://www.mielelogic.com), der åbnes, når du trykker på beskeden.
       default: /lovelace
       selector:
         text:
