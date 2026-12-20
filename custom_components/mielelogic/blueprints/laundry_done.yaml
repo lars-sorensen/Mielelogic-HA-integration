@@ -27,8 +27,15 @@ blueprint:
           min: 1
           max: 30
           unit_of_measurement: min
+    open_path:
+      name: Åbn ved tryk på beskeden
+      description: Dashboard-sti der åbnes, når du trykker på beskeden, fx /dashboard-diverse/vaskeri.
+      default: /lovelace
+      selector:
+        text:
 mode: queued
 variables:
+  open_path: !input open_path
   minutes_before: !input minutes_before
   finish_sensor: !input finish_sensor
 trigger:
@@ -51,6 +58,9 @@ action:
             title: "🧺 Snart færdig"
             message: >
               Din vask er færdig ca. kl. {{ as_timestamp(states(finish_sensor)) | timestamp_custom('%H:%M') }}.
+            data:
+              url: "{{ open_path }}"
+              clickAction: "{{ open_path }}"
       - conditions: "{{ trigger.id == 'done' }}"
         sequence:
           - domain: mobile_app
@@ -58,3 +68,6 @@ action:
             device_id: !input notify_device
             title: "✅ Færdig"
             message: "{{ trigger.event.data.machine_name }} {{ trigger.event.data.machine }} er færdig."
+            data:
+              url: "{{ open_path }}"
+              clickAction: "{{ open_path }}"

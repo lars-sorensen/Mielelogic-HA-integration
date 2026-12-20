@@ -12,8 +12,16 @@ blueprint:
       selector:
         device:
           integration: mobile_app
+    open_path:
+      name: Åbn ved tryk på beskeden
+      description: Dashboard-sti der åbnes, når du trykker på beskeden, fx /dashboard-diverse/vaskeri.
+      default: /lovelace
+      selector:
+        text:
 mode: queued
 max: 10
+variables:
+  open_path: !input open_path
 trigger:
   - trigger: event
     id: found
@@ -49,6 +57,8 @@ action:
               ({{ (w.minutes / 60) | round(1) }} t).
               {% if w.alternatives %}Også: {% for a in w.alternatives %}{{ a.machine_name }} {{ a.machine }} {{ (as_datetime(a.start) | as_local).strftime('%d/%m %H:%M') }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}
             data:
+              url: "{{ open_path }}"
+              clickAction: "{{ open_path }}"
               push:
                 interruption-level: time-sensitive
               actions:
@@ -61,6 +71,9 @@ action:
             device_id: !input notify_device
             title: "🐕 Vagthunden gav op"
             message: Der kom ingen ledig tid på mindst 1,2 time inden for 48 timer.
+            data:
+              url: "{{ open_path }}"
+              clickAction: "{{ open_path }}"
       - conditions: "{{ trigger.id == 'book' }}"
         sequence:
           - variables:
