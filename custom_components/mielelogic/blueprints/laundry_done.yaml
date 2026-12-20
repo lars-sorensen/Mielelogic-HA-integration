@@ -15,10 +15,12 @@ blueprint:
             domain: sensor
             device_class: timestamp
     notify_device:
-      name: Telefon
+      name: Telefoner
+      description: Beskeden sendes til alle de valgte telefoner.
       selector:
         device:
           integration: mobile_app
+          multiple: true
     minutes_before:
       name: Minutter før
       default: 5
@@ -35,6 +37,14 @@ blueprint:
         text:
 mode: queued
 variables:
+  notify_device: !input notify_device
+  device_targets: >
+    {% set ns = namespace(t=[]) %}
+    {% for d in ([notify_device] if notify_device is string else notify_device) %}
+    {% set ns.t = ns.t + ['mobile_app_' ~ (device_attr(d, 'name') | slugify)] %}
+    {% endfor %}
+    {{ ns.t }}
+  targets: "{{ device_targets }}"
   open_path: !input open_path
   minutes_before: !input minutes_before
   finish_sensor: !input finish_sensor
@@ -52,22 +62,28 @@ action:
   - choose:
       - conditions: "{{ trigger.id == 'soon' }}"
         sequence:
-          - domain: mobile_app
-            type: notify
-            device_id: !input notify_device
-            title: "🧺 Snart færdig"
-            message: >
-              Din vask er færdig ca. kl. {{ as_timestamp(states(finish_sensor)) | timestamp_custom('%H:%M') }}.
-            data:
-              url: "{{ open_path }}"
-              clickAction: "{{ open_path }}"
+          - repeat:
+              for_each: "{{ targets }}"
+              sequence:
+                - action: "notify.{{ repeat.item }}"
+                  continue_on_error: true
+                  data:
+                    title: "🧺 Snart færdig"
+                    message: >
+                      Vasken er færdig ca. kl. {{ as_timestamp(states(finish_sensor)) | timestamp_custom('%H:%M') }}.
+                    data:
+                      url: "{{ open_path }}"
+                      clickAction: "{{ open_path }}"
       - conditions: "{{ trigger.id == 'done' }}"
         sequence:
-          - domain: mobile_app
-            type: notify
-            device_id: !input notify_device
-            title: "✅ Færdig"
-            message: "{{ trigger.event.data.machine_name }} {{ trigger.event.data.machine }} er færdig."
-            data:
-              url: "{{ open_path }}"
-              clickAction: "{{ open_path }}"
+          - repeat:
+              for_each: "{{ targets }}"
+              sequence:
+                - action: "notify.{{ repeat.item }}"
+                  continue_on_error: true
+                  data:
+                    title: "✅ Færdig"
+                    message: "{{ trigger.event.data.machine_name }} {{ trigger.event.data.machine }} er færdig."
+                    data:
+                      url: "{{ open_path }}"
+                      clickAction: "{{ open_path }}"

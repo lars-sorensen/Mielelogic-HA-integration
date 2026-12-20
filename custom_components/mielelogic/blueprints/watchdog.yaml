@@ -3,16 +3,22 @@ blueprint:
   description: >
     Tænd kontakten "Vagthund: find ledig tid", og få besked så snart der er
     en ledig tid på mindst 1,2 time (indstillingen for lange vinduer) inden
-    for de næste 48 timer. Beskeden har en Book-knap, eller tiden bookes
-    automatisk, hvis du slår det til; så får du en Annuller-knap i stedet. Vagthunden slukker
-    selv, når den har fundet en tid, eller efter 48 timer.
+    for de næste 48 timer. Beskeden går kun til den, der tændte vagthunden,
+    og har knapperne Annuller og Book (eller tiden bookes automatisk, hvis du
+    slår det til). Vagthunden slukker selv, når den har fundet en tid, eller
+    efter 48 timer.
   domain: automation
   input:
     notify_device:
-      name: Telefon
+      name: Telefoner
+      description: >
+        Beskeden sendes til telefonen hos den bruger, der tændte vagthunden.
+        Disse telefoner bruges kun, hvis vagthunden blev tændt af en automation,
+        eller brugeren ikke har HA-appen.
       selector:
         device:
           integration: mobile_app
+          multiple: true
     auto_book:
       name: Book automatisk
       description: >
@@ -44,7 +50,21 @@ variables:
   open_path: !input open_path
   clear_after: !input clear_after
   auto_book: !input auto_book
-trigger:
+  # Filled in by the branches below, then sent by the common step at the end.
+  title: ""
+  message: ""
+  actions: []
+  tag: ""
+  targets: []
+  clear_at: ""
+  notify_device: !input notify_device
+  device_targets: >
+    {% set ns = namespace(t=[]) %}
+    {% for d in ([notify_device] if notify_device is string else notify_device) %}
+    {% set ns.t = ns.t + ['mobile_app_' ~ (device_attr(d, 'name') | slugify)] %}
+    {% endfor %}
+    {{ ns.t }}
+triggers:
   - trigger: event
     id: found
     event_type: mielelogic_watchdog_found
@@ -54,155 +74,127 @@ trigger:
   - trigger: event
     id: action
     event_type: mobile_app_notification_action
-condition:
+conditions:
   - condition: template
     value_template: >
       {{ trigger.id != 'action' or (trigger.event.data.action is string and
          (trigger.event.data.action.startswith('MIELELOGIC_WD_BOOK|') or
           trigger.event.data.action.startswith('MIELELOGIC_WD_CANCEL|'))) }}
-action:
+actions:
   - choose:
+      - conditions: "{{ trigger.id == 'found' and not auto_book }}"
+        sequence:
+          - variables:
+              w: "{{ trigger.event.data }}"
+              targets: "{{ trigger.event.data.notify | default([], true) }}"
+              tag: "mielelogic-wd-{{ trigger.event.data.machine }}-{{ trigger.event.data.start }}"
+              clear_at: "{{ trigger.event.data.start }}"
+              title: "🐕 Ledig vasketid fundet"
+              message: >
+                {% set start = as_datetime(w.start) | as_local %}
+                {% set end = as_datetime(w.end) | as_local %}
+                {% set days = ['man', 'tir', 'ons', 'tor', 'fre', 'lør', 'søn'] %}
+                {{ w.machine_name }} {{ w.machine }}
+                {{ 'i dag' if start.date() == now().date() else ('i morgen' if start.date() == (now() + timedelta(days=1)).date() else days[start.weekday()]) }}
+                kl. {{ start.strftime('%H:%M') }}–{{ end.strftime('%H:%M') }}
+                ({{ (w.minutes / 60) | round(1) }} t).
+                {% if w.alternatives %}Også: {% for a in w.alternatives %}{{ a.machine_name }} {{ a.machine }} {{ (as_datetime(a.start) | as_local).strftime('%d/%m %H:%M') }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}
+              actions:
+                - action: MIELELOGIC_DISMISS
+                  title: Annuller
+                  destructive: true
+                - action: "MIELELOGIC_WD_BOOK|{{ w.machine }}|{{ w.start }}|{{ targets | join(',') }}"
+                  title: Book
       - conditions: "{{ trigger.id == 'found' and auto_book }}"
         sequence:
           - variables:
               w: "{{ trigger.event.data }}"
+              targets: "{{ trigger.event.data.notify | default([], true) }}"
           - action: mielelogic.book
             continue_on_error: true
             data:
               machine: "{{ w.machine }}"
               start: "{{ w.start }}"
             response_variable: booking
-          - if: "{{ booking is defined and booking.machine is defined }}"
-            then:
-              - domain: mobile_app
-                type: notify
-                device_id: !input notify_device
-                title: "✅ Vasketid booket"
-                message: >
-                  {% set s = as_datetime(booking.start) | as_local %}{% set e = as_datetime(booking.end) | as_local %}
-                  Maskine {{ booking.machine }}
-                  {{ 'i dag' if s.date() == now().date() else ('i morgen' if s.date() == (now() + timedelta(days=1)).date() else s.strftime('%d/%m')) }}
-                  kl. {{ s.strftime('%H:%M') }}–{{ e.strftime('%H:%M') }}.
-                data:
-                  url: "{{ open_path }}"
-                  clickAction: "{{ open_path }}"
-                  actions:
-                    - action: "MIELELOGIC_WD_CANCEL|{{ booking.machine }}|{{ booking.start }}"
-                      title: Annuller
-                      destructive: true
-            else:
-              - domain: mobile_app
-                type: notify
-                device_id: !input notify_device
-                title: "⚠️ Booking fejlede"
-                message: Tiden kunne ikke bookes. Måske har en anden taget den.
-                data:
-                  url: "{{ open_path }}"
-                  clickAction: "{{ open_path }}"
-      - conditions: "{{ trigger.id == 'found' }}"
-        sequence:
-          - variables:
-              w: "{{ trigger.event.data }}"
-              tag: "mielelogic-wd-{{ w.machine }}-{{ w.start }}"
-          - domain: mobile_app
-            type: notify
-            device_id: !input notify_device
-            title: "🐕 Ledig vasketid fundet"
-            message: >
-              {% set start = as_datetime(w.start) | as_local %}
-              {% set end = as_datetime(w.end) | as_local %}
-              {% set days = ['man', 'tir', 'ons', 'tor', 'fre', 'lør', 'søn'] %}
-              {{ w.machine_name }} {{ w.machine }}
-              {{ 'i dag' if start.date() == now().date() else ('i morgen' if start.date() == (now() + timedelta(days=1)).date() else days[start.weekday()]) }}
-              kl. {{ start.strftime('%H:%M') }}–{{ end.strftime('%H:%M') }}
-              ({{ (w.minutes / 60) | round(1) }} t).
-              {% if w.alternatives %}Også: {% for a in w.alternatives %}{{ a.machine_name }} {{ a.machine }} {{ (as_datetime(a.start) | as_local).strftime('%d/%m %H:%M') }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}
-            data:
-              url: "{{ open_path }}"
-              clickAction: "{{ open_path }}"
-              tag: "{{ tag }}"
-              push:
-                interruption-level: time-sensitive
-              actions:
-                - action: MIELELOGIC_DISMISS
-                  title: Annuller
-                  destructive: true
-                - action: "MIELELOGIC_WD_BOOK|{{ w.machine }}|{{ w.start }}"
-                  title: Book
-          - if: "{{ clear_after | int(0) > 0 }}"
-            then:
-              - delay:
-                  seconds: >
-                    {% set until_start = (as_datetime(w.start) - now()).total_seconds() %}
-                    {{ [clear_after | int(0) * 60, [until_start, 0] | max] | min | int }}
-              - domain: mobile_app
-                type: notify
-                device_id: !input notify_device
-                message: clear_notification
-                data:
-                  tag: "{{ tag }}"
+          - &booked
+            variables:
+              title: "{{ '✅ Vasketid booket' if booking is defined and booking.machine is defined else '⚠️ Booking fejlede' }}"
+              message: >
+                {% if booking is defined and booking.machine is defined %}
+                {% set s = as_datetime(booking.start) | as_local %}{% set e = as_datetime(booking.end) | as_local %}
+                Maskine {{ booking.machine }}
+                {{ 'i dag' if s.date() == now().date() else ('i morgen' if s.date() == (now() + timedelta(days=1)).date() else s.strftime('%d/%m')) }}
+                kl. {{ s.strftime('%H:%M') }}–{{ e.strftime('%H:%M') }}.
+                {% else %}Tiden kunne ikke bookes. Måske har en anden taget den.{% endif %}
+              actions: >
+                {% if booking is defined and booking.machine is defined %}
+                {{ [{'action': 'MIELELOGIC_WD_CANCEL|' ~ booking.machine ~ '|' ~ booking.start ~ '|' ~ (targets | join(',')),
+                     'title': 'Annuller', 'destructive': true}] }}
+                {% else %}[]{% endif %}
       - conditions: "{{ trigger.id == 'expired' }}"
         sequence:
-          - domain: mobile_app
-            type: notify
-            device_id: !input notify_device
-            title: "🐕 Vagthunden gav op"
-            message: Der kom ingen ledig tid på mindst 1,2 time inden for 48 timer.
-            data:
-              url: "{{ open_path }}"
-              clickAction: "{{ open_path }}"
+          - variables:
+              targets: "{{ trigger.event.data.notify | default([], true) }}"
+              title: "🐕 Vagthunden gav op"
+              message: Der kom ingen ledig tid på mindst 1,2 time inden for 48 timer.
       - conditions: "{{ trigger.event.data.action is defined and trigger.event.data.action.startswith('MIELELOGIC_WD_BOOK|') }}"
         sequence:
           - variables:
               parts: "{{ trigger.event.data.action.split('|') }}"
+              targets: "{{ (parts[3] if parts | length > 3 else '').split(',') | reject('eq', '') | list }}"
           - action: mielelogic.book
             continue_on_error: true
             data:
               machine: "{{ parts[1] | int }}"
               start: "{{ parts[2] }}"
             response_variable: booking
-          - if: "{{ booking is defined and booking.machine is defined }}"
-            then:
-              - domain: mobile_app
-                type: notify
-                device_id: !input notify_device
-                title: "✅ Vasketid booket"
-                message: >
-                  {% set s = as_datetime(booking.start) | as_local %}{% set e = as_datetime(booking.end) | as_local %}
-                  Maskine {{ booking.machine }}
-                  {{ 'i dag' if s.date() == now().date() else ('i morgen' if s.date() == (now() + timedelta(days=1)).date() else s.strftime('%d/%m')) }}
-                  kl. {{ s.strftime('%H:%M') }}–{{ e.strftime('%H:%M') }}.
-                data:
-                  url: "{{ open_path }}"
-                  clickAction: "{{ open_path }}"
-                  actions:
-                    - action: "MIELELOGIC_WD_CANCEL|{{ booking.machine }}|{{ booking.start }}"
-                      title: Annuller
-                      destructive: true
-            else:
-              - domain: mobile_app
-                type: notify
-                device_id: !input notify_device
-                title: "⚠️ Booking fejlede"
-                message: Tiden kunne ikke bookes. Måske har en anden taget den.
-                data:
-                  url: "{{ open_path }}"
-                  clickAction: "{{ open_path }}"
+          - *booked
       - conditions: "{{ trigger.event.data.action is defined and trigger.event.data.action.startswith('MIELELOGIC_WD_CANCEL|') }}"
         sequence:
           - variables:
               parts: "{{ trigger.event.data.action.split('|') }}"
+              targets: "{{ (parts[3] if parts | length > 3 else '').split(',') | reject('eq', '') | list }}"
           - action: mielelogic.cancel
             data:
               machine: "{{ parts[1] | int }}"
               start: "{{ parts[2] }}"
-          - domain: mobile_app
-            type: notify
-            device_id: !input notify_device
-            title: "🗑️ Vasketid annulleret"
-            message: >
-              {% set s = as_datetime(parts[2]) | as_local %}
-              Maskine {{ parts[1] }} kl. {{ s.strftime('%H:%M') }} er givet fri igen.
-            data:
-              url: "{{ open_path }}"
-              clickAction: "{{ open_path }}"
+          - variables:
+              title: "🗑️ Vasketid annulleret"
+              message: >
+                {% set s = as_datetime(parts[2]) | as_local %}
+                Maskine {{ parts[1] }} kl. {{ s.strftime('%H:%M') }} er givet fri igen.
+  # Send to the phones of the user who turned the watchdog on, or else the
+  # phone chosen in the blueprint.
+  - condition: template
+    value_template: "{{ title != '' }}"
+  - variables:
+      payload: >
+        {% set p = {'url': open_path, 'clickAction': open_path, 'actions': actions,
+                    'push': {'interruption-level': 'time-sensitive'}} %}
+        {{ dict(p, tag=tag) if tag else p }}
+  - variables:
+      targets: "{{ targets if targets | length > 0 else device_targets }}"
+  - repeat:
+      for_each: "{{ targets }}"
+      sequence:
+        - action: "notify.{{ repeat.item }}"
+          continue_on_error: true
+          data:
+            title: "{{ title }}"
+            message: "{{ message }}"
+            data: "{{ payload }}"
+  - if: "{{ tag != '' and clear_after | int(0) > 0 }}"
+    then:
+      - delay:
+          seconds: >
+            {% set until_start = (as_datetime(clear_at) - now()).total_seconds() %}
+            {{ [clear_after | int(0) * 60, [until_start, 0] | max] | min | int }}
+      - repeat:
+          for_each: "{{ targets }}"
+          sequence:
+            - action: "notify.{{ repeat.item }}"
+              continue_on_error: true
+              data:
+                message: clear_notification
+                data:
+                  tag: "{{ tag }}"

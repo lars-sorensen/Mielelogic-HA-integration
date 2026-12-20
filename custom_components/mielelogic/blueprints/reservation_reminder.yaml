@@ -1,0 +1,73 @@
+blueprint:
+  name: MieleLogic – påmindelse før din vasketid
+  description: >
+    Besked X minutter før jeres næste reservation starter. Bygger på sensoren
+    "Næste reservation".
+  domain: automation
+  input:
+    reservation_sensor:
+      name: 'Sensoren "Næste reservation"'
+      selector:
+        entity:
+          filter:
+            integration: mielelogic
+            domain: sensor
+            device_class: timestamp
+    notify_device:
+      name: Telefoner
+      description: Beskeden sendes til alle de valgte telefoner.
+      selector:
+        device:
+          integration: mobile_app
+          multiple: true
+    minutes_before:
+      name: Minutter før
+      default: 15
+      selector:
+        number:
+          min: 1
+          max: 120
+          unit_of_measurement: min
+    open_path:
+      name: Åbn ved tryk på beskeden
+      description: Dashboard-sti (fx /dashboard-diverse/vaskeri) eller en fuld adresse (fx https://www.mielelogic.com), der åbnes, når du trykker på beskeden.
+      default: /lovelace
+      selector:
+        text:
+mode: queued
+variables:
+  open_path: !input open_path
+  minutes_before: !input minutes_before
+  reservation_sensor: !input reservation_sensor
+  notify_device: !input notify_device
+  device_targets: >
+    {% set ns = namespace(t=[]) %}
+    {% for d in ([notify_device] if notify_device is string else notify_device) %}
+    {% set ns.t = ns.t + ['mobile_app_' ~ (device_attr(d, 'name') | slugify)] %}
+    {% endfor %}
+    {{ ns.t }}
+triggers:
+  - trigger: template
+    value_template: >
+      {% set s = states(reservation_sensor) %}
+      {% set left = as_timestamp(s, 0) - as_timestamp(now()) %}
+      {{ s not in ['unknown', 'unavailable', 'none', ''] and 0 < left <= minutes_before * 60 }}
+actions:
+  - variables:
+      machine: "{{ state_attr(reservation_sensor, 'machine') }}"
+      name: "{{ state_attr(reservation_sensor, 'name') or 'Maskine' }}"
+  - repeat:
+      for_each: "{{ device_targets }}"
+      sequence:
+        - action: "notify.{{ repeat.item }}"
+          continue_on_error: true
+          data:
+            title: "⏰ Vasketid om lidt"
+            message: >
+              {{ name }} {{ machine }} er jeres kl.
+              {{ as_datetime(states(reservation_sensor)) | as_local | as_timestamp | timestamp_custom('%H:%M') }}
+              (om {{ ((as_timestamp(states(reservation_sensor)) - as_timestamp(now())) / 60) | round(0) | int }} min).
+            data:
+              url: "{{ open_path }}"
+              clickAction: "{{ open_path }}"
+              tag: "mielelogic-reminder"

@@ -34,7 +34,7 @@ class WatchdogSwitch(MieleLogicEntity, SwitchEntity, RestoreEntity):
         if last and last.state == "on" and not self.coordinator.watchdog_active:
             until = dt_util.parse_datetime(str(last.attributes.get("until") or ""))
             if until is None or until > dt_util.now():
-                self.coordinator.start_watchdog(until)
+                self.coordinator.start_watchdog(until, last.attributes.get("started_by"))
                 await self.coordinator.async_request_refresh()
 
     @property
@@ -47,10 +47,13 @@ class WatchdogSwitch(MieleLogicEntity, SwitchEntity, RestoreEntity):
         return {
             "until": data.watchdog_until.isoformat() if data.watchdog_until else None,
             "found": data.watchdog_found.as_dict() if data.watchdog_found else None,
+            "started_by": data.watchdog_user,
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        self.coordinator.start_watchdog()
+        # The service call's context says which user pressed the switch.
+        user_id = self._context.user_id if self._context else None
+        self.coordinator.start_watchdog(user_id=user_id)
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
 
