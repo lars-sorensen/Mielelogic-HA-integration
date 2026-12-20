@@ -81,6 +81,9 @@ action:
               clickAction: "{{ open_path }}"
               tag: "mielelogic-{{ w.machine }}-{{ w.start }}"
               actions:
+                - action: MIELELOGIC_DISMISS
+                  title: Annuller
+                  destructive: true
                 - action: "MIELELOGIC_BOOK|{{ w.machine }}|{{ w.start }}"
                   title: Book
       - conditions: "{{ trigger.id == 'book' }}"
