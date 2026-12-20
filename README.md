@@ -88,9 +88,11 @@ adgangskoden, beder HA dig selv om at logge ind igen.
 
 ## Blueprints
 
-Ligger i `blueprints/automation/mielelogic/`. Importér dem via
-Indstillinger → Automationer → Blueprints → Importér blueprint med den rå
-GitHub-URL, eller kopiér dem til `config/blueprints/automation/mielelogic/`.
+Integrationen lægger selv sine blueprints i
+`config/blueprints/automation/mielelogic/`, når HA starter. Når du opdaterer
+via HACS og genstarter, bliver de også opdateret, og automationerne genindlæses.
+Andre filer i mappen bliver ikke rørt, men ændrer du selv i en af de tre filer,
+bliver dine ændringer overskrevet ved næste opdatering.
 
 - **laundry_done.yaml**: giver besked X minutter før din vask er færdig og
   igen, når den er færdig.

@@ -237,3 +237,22 @@ async def test_watchdog(
     assert found[0]["start"] == "2026-12-21T09:00:00+01:00"
     assert hass.states.get(switch).state == "off"
     assert hass.states.get(switch).attributes["found"]["machine"] == 1
+
+
+async def test_blueprints_installed(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
+    from pathlib import Path
+
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, DOMAIN, {})
+    target = Path(hass.config.path("blueprints", "automation", DOMAIN))
+    assert sorted(p.name for p in target.glob("*.yaml")) == [
+        "free_window.yaml", "laundry_done.yaml", "watchdog.yaml",
+    ]
+    (target / "mine.yaml").write_text("x")
+    (target / "watchdog.yaml").write_text("old")
+    from custom_components.mielelogic.blueprints import async_install_blueprints
+
+    await async_install_blueprints(hass)
+    assert (target / "mine.yaml").read_text() == "x"
+    assert (target / "watchdog.yaml").read_text() != "old"
