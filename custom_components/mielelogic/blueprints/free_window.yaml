@@ -8,10 +8,12 @@ blueprint:
   domain: automation
   input:
     notify_device:
-      name: Telefon
+      name: Telefoner
+      description: Beskeden sendes til alle de valgte telefoner.
       selector:
         device:
           integration: mobile_app
+          multiple: true
     machine_types:
       name: Maskintyper (tom = alle)
       description: Fx Klatvask. Skriv navnene som de står i MieleLogic.
@@ -49,6 +51,14 @@ blueprint:
 mode: parallel
 max: 20
 variables:
+  notify_device: !input notify_device
+  device_targets: >
+    {% set ns = namespace(t=[]) %}
+    {% for d in ([notify_device] if notify_device is string else notify_device) %}
+    {% set ns.t = ns.t + ['mobile_app_' ~ (device_attr(d, 'name') | slugify)] %}
+    {% endfor %}
+    {{ ns.t }}
+  targets: "{{ device_targets }}"
   open_path: !input open_path
   clear_after: !input clear_after
   machine_types: !input machine_types
@@ -77,40 +87,46 @@ action:
         sequence:
           - variables:
               w: "{{ trigger.event.data }}"
-              tag: "{{ tag }}"
-          - domain: mobile_app
-            type: notify
-            device_id: !input notify_device
-            title: "🫧 Ledig tid: {{ w.type }}"
-            message: >
-              {% set start = as_datetime(w.start) | as_local %}
-              {% set end = as_datetime(w.end) | as_local %}
-              {% set days = ['man', 'tir', 'ons', 'tor', 'fre', 'lør', 'søn'] %}
-              {{ w.machine_name }} {{ w.machine }} er ledig
-              {{ days[start.weekday()] }} {{ start.strftime('%d/%m kl. %H:%M') }}–{{ end.strftime('%H:%M') }}
-              ({{ (w.minutes / 60) | round(1) }} t).
-            data:
-              url: "{{ open_path }}"
-              clickAction: "{{ open_path }}"
-              tag: "{{ tag }}"
-              actions:
-                - action: MIELELOGIC_DISMISS
-                  title: Annuller
-                  destructive: true
-                - action: "MIELELOGIC_BOOK|{{ w.machine }}|{{ w.start }}"
-                  title: Book
+              tag: "mielelogic-{{ trigger.event.data.machine }}-{{ trigger.event.data.start }}"
+          - repeat:
+              for_each: "{{ targets }}"
+              sequence:
+                - action: "notify.{{ repeat.item }}"
+                  continue_on_error: true
+                  data:
+                    title: "🫧 Ledig tid: {{ w.type }}"
+                    message: >
+                      {% set start = as_datetime(w.start) | as_local %}
+                      {% set end = as_datetime(w.end) | as_local %}
+                      {% set days = ['man', 'tir', 'ons', 'tor', 'fre', 'lør', 'søn'] %}
+                      {{ w.machine_name }} {{ w.machine }} er ledig
+                      {{ days[start.weekday()] }} {{ start.strftime('%d/%m kl. %H:%M') }}–{{ end.strftime('%H:%M') }}
+                      ({{ (w.minutes / 60) | round(1) }} t).
+                    data:
+                      url: "{{ open_path }}"
+                      clickAction: "{{ open_path }}"
+                      tag: "{{ tag }}"
+                      actions:
+                        - action: MIELELOGIC_DISMISS
+                          title: Annuller
+                          destructive: true
+                        - action: "MIELELOGIC_BOOK|{{ w.machine }}|{{ w.start }}"
+                          title: Book
           - if: "{{ clear_after | int(0) > 0 }}"
             then:
               - delay:
                   seconds: >
                     {% set until_start = (as_datetime(w.start) - now()).total_seconds() %}
                     {{ [clear_after | int(0) * 60, [until_start, 0] | max] | min | int }}
-              - domain: mobile_app
-                type: notify
-                device_id: !input notify_device
-                message: clear_notification
-                data:
-                  tag: "{{ tag }}"
+              - repeat:
+                  for_each: "{{ targets }}"
+                  sequence:
+                    - action: "notify.{{ repeat.item }}"
+                      continue_on_error: true
+                      data:
+                        message: clear_notification
+                        data:
+                          tag: "{{ tag }}"
       - conditions: "{{ trigger.id == 'book' }}"
         sequence:
           - variables:

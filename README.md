@@ -91,15 +91,20 @@ adgangskoden, beder HA dig selv om at logge ind igen.
 Integrationen lægger selv sine blueprints i
 `config/blueprints/automation/mielelogic/`, når HA starter. Når du opdaterer
 via HACS og genstarter, bliver de også opdateret, og automationerne genindlæses.
-Andre filer i mappen bliver ikke rørt, men ændrer du selv i en af de tre filer,
+Andre filer i mappen bliver ikke rørt, men ændrer du selv i en af integrationens filer,
 bliver dine ændringer overskrevet ved næste opdatering.
+
+Alle blueprints kan sende til flere telefoner på én gang.
 
 - **laundry_done.yaml**: giver besked X minutter før din vask er færdig og
   igen, når den er færdig.
+- **reservation_reminder.yaml**: giver besked X minutter (standard 15) før
+  jeres næste reservation starter.
 - **free_window.yaml**: giver besked om nye ledige vinduer, med filter på
-  maskintype og klokkeslæt. Beskeden har en **Book**-knap.
-- **watchdog.yaml**: giver besked, når vagthunden finder en tid. Beskeden har
-  en **Book**-knap.
+  maskintype og klokkeslæt. Beskeden har knapperne **Annuller** og **Book**.
+- **watchdog.yaml**: giver besked, når vagthunden finder en tid. Beskeden går
+  kun til telefonerne hos den bruger, der tændte vagthunden, og har knapperne
+  **Annuller** og **Book**.
 
 ## Fejlsøgning
 

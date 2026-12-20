@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
+from homeassistant.util import slugify
 
 from .api import (
     MieleLogicAuthError,
@@ -78,6 +79,7 @@ class MieleLogicData:
     notify_windows: list[Window] = field(default_factory=list)
     watchdog_until: dt.datetime | None = None
     watchdog_found: Window | None = None
+    watchdog_user: str | None = None
     states_updated: dt.datetime | None = None
     planning_updated: dt.datetime | None = None
 
@@ -129,11 +131,32 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
     def watchdog_active(self) -> bool:
         return self._data.watchdog_until is not None
 
-    def start_watchdog(self, until: dt.datetime | None = None) -> None:
-        """Look for a free window every couple of minutes until one shows up."""
+    def start_watchdog(
+        self, until: dt.datetime | None = None, user_id: str | None = None
+    ) -> None:
+        """Look for a free window every couple of minutes until one shows up.
+
+        user_id is the Home Assistant user who turned it on: the events then
+        name that user's phones, so only they get the notification.
+        """
         self._data.watchdog_until = until or dt_util.now() + WATCHDOG_MAX_DURATION
         self._data.watchdog_found = None
+        self._data.watchdog_user = user_id
         self._planning_dirty = True
+
+    def _user_notify_services(self) -> list[str]:
+        """notify services (mobile_app_*) of the phones of the watchdog's user."""
+        user_id = self._data.watchdog_user
+        if not user_id:
+            return []
+        services = []
+        for entry in self.hass.config_entries.async_entries("mobile_app"):
+            if entry.data.get("user_id") != user_id or not entry.data.get("device_name"):
+                continue
+            service = f"mobile_app_{slugify(entry.data['device_name'])}"
+            if self.hass.services.has_service("notify", service):
+                services.append(service)
+        return services
 
     def stop_watchdog(self) -> None:
         self._data.watchdog_until = None
@@ -153,11 +176,20 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
                     **first.as_dict(),
                     "laundry": self.laundry,
                     "alternatives": [w.as_dict() for w in found[1:4]],
+                    "user_id": data.watchdog_user,
+                    "notify": self._user_notify_services(),
                 },
             )
         elif now >= data.watchdog_until:
             data.watchdog_until = None
-            self.hass.bus.async_fire(EVENT_WATCHDOG_EXPIRED, {"laundry": self.laundry})
+            self.hass.bus.async_fire(
+                EVENT_WATCHDOG_EXPIRED,
+                {
+                    "laundry": self.laundry,
+                    "user_id": data.watchdog_user,
+                    "notify": self._user_notify_services(),
+                },
+            )
 
     def request_planning_refresh(self) -> None:
         """Make the next update fetch timetable and reservations."""

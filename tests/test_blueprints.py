@@ -21,6 +21,8 @@ BLUEPRINTS = Path(__file__).parent.parent / "custom_components" / "mielelogic" /
         ("free_window", {"notify_device": "abc", "clear_after": 60}),
         ("watchdog", {"notify_device": "abc", "clear_after": 60}),
         ("laundry_done", {"notify_device": "abc", "finish_sensor": "sensor.x"}),
+        ("laundry_done", {"notify_device": ["abc", "def"], "finish_sensor": "sensor.x"}),
+        ("reservation_reminder", {"notify_device": ["abc"], "reservation_sensor": "sensor.x"}),
     ],
 )
 async def test_blueprint_renders_valid_automation(hass: HomeAssistant, name: str, inputs: dict) -> None:

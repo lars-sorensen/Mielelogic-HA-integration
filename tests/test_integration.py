@@ -214,11 +214,29 @@ async def test_watchdog(
     assert await hass.config_entries.async_setup(e.entry_id)
     await hass.async_block_till_done()
 
+    # The user who presses the switch has one phone with the HA app.
+    from homeassistant.core import Context
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    lars = await hass.auth.async_create_user("Lars", group_ids=["system-admin"])
+    linnea = await hass.auth.async_create_user("Linnea", group_ids=["system-admin"])
+    MockConfigEntry(
+        domain="mobile_app", data={"user_id": lars.id, "device_name": "Lars - iPhone"}
+    ).add_to_hass(hass)
+    MockConfigEntry(
+        domain="mobile_app", data={"user_id": linnea.id, "device_name": "Linnea - iPhone"}
+    ).add_to_hass(hass)
+    for name in ("mobile_app_lars_iphone", "mobile_app_linnea_iphone"):
+        hass.services.async_register("notify", name, lambda call: None)
+
     found = []
     hass.bus.async_listen("mielelogic_watchdog_found", lambda ev: found.append(ev.data))
     switch = "switch.vaskeriet_watchdog_find_free_time"
     assert hass.states.get(switch).state == "off"
-    await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": switch}, blocking=True,
+        context=Context(user_id=lars.id),
+    )
     await hass.async_block_till_done()
     assert hass.states.get(switch).state == "on"
     assert not found
@@ -235,6 +253,8 @@ async def test_watchdog(
     await hass.async_block_till_done()
     assert len(found) == 1
     assert found[0]["start"] == "2026-12-21T09:00:00+01:00"
+    assert found[0]["user_id"] == lars.id
+    assert found[0]["notify"] == ["mobile_app_lars_iphone"]
     assert hass.states.get(switch).state == "off"
     assert hass.states.get(switch).attributes["found"]["machine"] == 1
 
@@ -249,7 +269,7 @@ async def test_blueprints_installed(hass: HomeAssistant, aioclient_mock: Aiohttp
     shutil.rmtree(target, ignore_errors=True)
     assert await async_setup_component(hass, DOMAIN, {})
     assert sorted(p.name for p in target.glob("*.yaml")) == [
-        "free_window.yaml", "laundry_done.yaml", "watchdog.yaml",
+        "free_window.yaml", "laundry_done.yaml", "reservation_reminder.yaml", "watchdog.yaml",
     ]
     (target / "mine.yaml").write_text("x")
     (target / "watchdog.yaml").write_text("old")
