@@ -197,3 +197,43 @@ async def test_auth_failure_starts_reauth(hass: HomeAssistant, aioclient_mock: A
     assert e.state is config_entries.ConfigEntryState.SETUP_ERROR
     flows = hass.config_entries.flow.async_progress()
     assert any(f["context"]["source"] == "reauth" for f in flows)
+
+
+async def test_watchdog(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    freezer.move_to("2026-12-20T17:00:00+01:00")
+    full = tt(
+        (1, [slot("2026-12-20T17:00:00", "2026-12-20T19:00:00", "Reserved"),
+             slot("2026-12-21T09:00:00", "2026-12-21T11:00:00", "Reserved")]),
+    )
+    mock_all(aioclient_mock, [machine(1, 1, "Idle")], full)
+    e = entry()
+    e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    await hass.async_block_till_done()
+
+    found = []
+    hass.bus.async_listen("mielelogic_watchdog_found", lambda ev: found.append(ev.data))
+    switch = "switch.vaskeriet_watchdog_find_free_time"
+    assert hass.states.get(switch).state == "off"
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(switch).state == "on"
+    assert not found
+    assert e.runtime_data.update_interval == dt.timedelta(minutes=2)
+
+    # Someone cancels tomorrow 09-11.
+    freed = tt(
+        (1, [slot("2026-12-20T17:00:00", "2026-12-20T19:00:00", "Reserved"),
+             slot("2026-12-21T09:00:00", "2026-12-21T11:00:00")]),
+    )
+    mock_all(aioclient_mock, [machine(1, 1, "Idle")], freed)
+    freezer.tick(dt.timedelta(minutes=2, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert len(found) == 1
+    assert found[0]["start"] == "2026-12-21T09:00:00+01:00"
+    assert hass.states.get(switch).state == "off"
+    assert hass.states.get(switch).attributes["found"]["machine"] == 1

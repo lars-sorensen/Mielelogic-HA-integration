@@ -99,6 +99,11 @@
       "reservations_calendar": {
         "name": "Reservationer"
       }
+    },
+    "switch": {
+      "watchdog": {
+        "name": "Vagthund: find ledig tid"
+      }
     }
   },
   "services": {

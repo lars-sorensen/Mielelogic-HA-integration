@@ -1,0 +1,71 @@
+blueprint:
+  name: MieleLogic – vagthund (akut vasketid)
+  description: >
+    Tænd kontakten "Vagthund: find ledig tid", og få besked så snart der er
+    en ledig tid på mindst 1,2 time (indstillingen for lange vinduer) inden
+    for de næste 48 timer. Beskeden har en Book-knap. Vagthunden slukker
+    selv, når den har fundet en tid, eller efter 48 timer.
+  domain: automation
+  input:
+    notify_device:
+      name: Telefon
+      selector:
+        device:
+          integration: mobile_app
+mode: queued
+max: 10
+trigger:
+  - trigger: event
+    id: found
+    event_type: mielelogic_watchdog_found
+  - trigger: event
+    id: expired
+    event_type: mielelogic_watchdog_expired
+  - trigger: event
+    id: book
+    event_type: mobile_app_notification_action
+condition:
+  - condition: template
+    value_template: >
+      {{ trigger.id != 'book' or (trigger.event.data.action is string and
+         trigger.event.data.action.startswith('MIELELOGIC_WD_BOOK|')) }}
+action:
+  - choose:
+      - conditions: "{{ trigger.id == 'found' }}"
+        sequence:
+          - variables:
+              w: "{{ trigger.event.data }}"
+              start: "{{ as_datetime(w.start) | as_local }}"
+              end: "{{ as_datetime(w.end) | as_local }}"
+              days: ['man', 'tir', 'ons', 'tor', 'fre', 'lør', 'søn']
+          - domain: mobile_app
+            type: notify
+            device_id: !input notify_device
+            title: "🐕 Ledig vasketid fundet"
+            message: >
+              {{ w.machine_name }} {{ w.machine }}
+              {{ 'i dag' if start.date() == now().date() else ('i morgen' if start.date() == (now() + timedelta(days=1)).date() else days[start.weekday()]) }}
+              kl. {{ start.strftime('%H:%M') }}–{{ end.strftime('%H:%M') }}
+              ({{ (w.minutes / 60) | round(1) }} t).
+              {% if w.alternatives %}Også: {% for a in w.alternatives %}{{ a.machine_name }} {{ a.machine }} {{ (as_datetime(a.start) | as_local).strftime('%d/%m %H:%M') }}{{ ', ' if not loop.last }}{% endfor %}.{% endif %}
+            data:
+              push:
+                interruption-level: time-sensitive
+              actions:
+                - action: "MIELELOGIC_WD_BOOK|{{ w.machine }}|{{ w.start }}"
+                  title: Book
+      - conditions: "{{ trigger.id == 'expired' }}"
+        sequence:
+          - domain: mobile_app
+            type: notify
+            device_id: !input notify_device
+            title: "🐕 Vagthunden gav op"
+            message: Der kom ingen ledig tid på mindst 1,2 time inden for 48 timer.
+      - conditions: "{{ trigger.id == 'book' }}"
+        sequence:
+          - variables:
+              parts: "{{ trigger.event.data.action.split('|') }}"
+          - action: mielelogic.book
+            data:
+              machine: "{{ parts[1] | int }}"
+              start: "{{ parts[2] }}"

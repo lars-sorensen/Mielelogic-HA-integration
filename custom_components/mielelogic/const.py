@@ -36,6 +36,14 @@ MAX_ERROR_BACKOFF = timedelta(minutes=30)
 
 EVENT_FREE_WINDOW = f"{DOMAIN}_free_window"
 EVENT_LAUNDRY_FINISHED = f"{DOMAIN}_laundry_finished"
+EVENT_WATCHDOG_FOUND = f"{DOMAIN}_watchdog_found"
+EVENT_WATCHDOG_EXPIRED = f"{DOMAIN}_watchdog_expired"
+
+# Watchdog: look for a free time within this horizon, checking often.
+WATCHDOG_HORIZON = timedelta(hours=48)
+WATCHDOG_MAX_DURATION = timedelta(hours=48)
+WATCHDOG_INTERVAL = timedelta(minutes=2)
+WATCHDOG_NIGHT_INTERVAL = timedelta(minutes=10)
 
 SERVICE_BOOK = "book"
 SERVICE_CANCEL = "cancel"
