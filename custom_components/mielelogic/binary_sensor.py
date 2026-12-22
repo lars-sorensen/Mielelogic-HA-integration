@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -17,7 +20,7 @@ async def async_setup_entry(
 ) -> None:
     coordinator = entry.runtime_data
     known: set[str] = set()
-    async_add_entities([MyLaundryActive(coordinator)])
+    async_add_entities([MyLaundryActive(coordinator), Connection(coordinator)])
 
     @callback
     def _add_new() -> None:
@@ -66,3 +69,34 @@ class MyLaundryActive(MieleLogicEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool:
         return bool(self.coordinator.data.my_active)
+
+
+class Connection(MieleLogicEntity, BinarySensorEntity):
+    """On while MieleLogic answers with real, recent data.
+
+    Off during MieleLogic's outages; the machine and timetable entities are then
+    unavailable instead of showing old states.
+    """
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: MieleLogicCoordinator) -> None:
+        super().__init__(coordinator, "connection")
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.connected
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        c = self.coordinator
+        return {
+            "machine_states_from": c.states_ok_at.isoformat() if c.states_ok_at else None,
+            "timetable_from": c.planning_ok_at.isoformat() if c.planning_ok_at else None,
+            "last_error": c.last_error,
+        }

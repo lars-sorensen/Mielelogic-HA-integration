@@ -33,6 +33,10 @@ PAYMENT_LOOKBACK = timedelta(hours=3)
 # Back off this long after MieleLogic says we are asking too often.
 RATE_LIMIT_BACKOFF = timedelta(minutes=15)
 MAX_ERROR_BACKOFF = timedelta(minutes=30)
+# Machine states / timetable older than this (or 2.5 polls, if longer) are not
+# shown: MieleLogic often answers without real data while its servers struggle,
+# and an old "Ledig" is worse than no answer.
+STALE_AFTER = timedelta(minutes=15)
 
 EVENT_FREE_WINDOW = f"{DOMAIN}_free_window"
 EVENT_LAUNDRY_FINISHED = f"{DOMAIN}_laundry_finished"

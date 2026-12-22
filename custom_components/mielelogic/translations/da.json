@@ -93,6 +93,9 @@
       },
       "my_laundry_active": {
         "name": "Min vask kører"
+      },
+      "connection": {
+        "name": "Forbindelse til MieleLogic"
       }
     },
     "calendar": {

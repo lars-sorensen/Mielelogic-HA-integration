@@ -24,6 +24,16 @@ direkte med MieleLogic, så der er ingen proxy imellem, der kan gå ned.
 - *Mine reservationer*, *Næste reservation* og en kalender med dine
   reservationer.
 
+**Når MieleLogic er nede**
+- *Forbindelse til MieleLogic* (binary sensor, diagnostik) er slukket, når
+  MieleLogic ikke svarer eller svarer uden rigtige data. Attributterne viser,
+  hvor gamle de seneste rigtige data er, og den sidste fejl.
+- Er maskinstatus ældre end 15 minutter, bliver maskinernes enheder
+  utilgængelige. Det samme sker for *Næste ledige*, *Lange ledige vinduer* og
+  reservationerne, når køreplanen er for gammel. En gammel "Ledig" bliver
+  altså aldrig vist, mens MieleLogic har problemer.
+- Vagthunden finder ikke tider på gamle data.
+
 **Vagthund (akut vasketid)**
 - Kontakten *Vagthund: find ledig tid*. Når du tænder den, kigger integrationen
   efter en ledig tid på mindst 1,2 time inden for de næste 48 timer. Den tjekker

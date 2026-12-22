@@ -43,6 +43,7 @@ from .const import (
     PLANNING_REFRESH,
     RATE_LIMIT_BACKOFF,
     SOON_RESERVATION,
+    STALE_AFTER,
     WATCHDOG_HORIZON,
     WATCHDOG_INTERVAL,
     WATCHDOG_MAX_DURATION,
@@ -114,6 +115,10 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self._planning_dirty = True
         self._previous_notify: list[Window] | None = None
         self._errors = 0
+        # Last time MieleLogic gave a real answer (not an error, not "Push").
+        self._states_ok_at: dt.datetime | None = None
+        self._planning_ok_at: dt.datetime | None = None
+        self.last_error: str | None = None
 
     # ----------------------------------------------------------- settings
 
@@ -191,6 +196,39 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
                 },
             )
 
+    # ---------------------------------------------------------- freshness
+
+    def _stale_after(self) -> dt.timedelta:
+        interval = self.update_interval or STALE_AFTER
+        return max(STALE_AFTER, interval * 2.5)
+
+    def _fresh(self, at: dt.datetime | None, now: dt.datetime | None = None) -> bool:
+        if at is None:
+            return False
+        return (now or dt_util.now()) - at <= self._stale_after()
+
+    @property
+    def states_fresh(self) -> bool:
+        """Machine states are recent enough to show."""
+        return self._fresh(self._states_ok_at)
+
+    @property
+    def planning_fresh(self) -> bool:
+        """Timetable and reservations are recent enough to show."""
+        return self._fresh(self._planning_ok_at)
+
+    @property
+    def connected(self) -> bool:
+        return self.last_update_success and self.states_fresh and self.planning_fresh
+
+    @property
+    def states_ok_at(self) -> dt.datetime | None:
+        return self._states_ok_at
+
+    @property
+    def planning_ok_at(self) -> dt.datetime | None:
+        return self._planning_ok_at
+
     def request_planning_refresh(self) -> None:
         """Make the next update fetch timetable and reservations."""
         self._planning_dirty = True
@@ -203,6 +241,10 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         data = self._data
         try:
             states = await self.client.async_get_laundry_states(self.laundry)
+            if states.get("ResultOK", True) is not False and states.get("ResultText") != "Push":
+                self._states_ok_at = now
+            else:
+                _LOGGER.debug("laundrystates gave no real answer: %s", states.get("ResultText"))
             machines, fresh = merge_machine_states(data.machines, states, self.laundry)
             if fresh:
                 data.states_updated = now
@@ -233,14 +275,17 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             wait = dt.timedelta(seconds=err.retry_after) if err.retry_after else RATE_LIMIT_BACKOFF
             self.update_interval = max(wait, RATE_LIMIT_BACKOFF)
             _LOGGER.warning("MieleLogic asked us to slow down; waiting %s", self.update_interval)
+            self.last_error = f"Rate limited: {err}"
             raise UpdateFailed(f"Rate limited: {err}") from err
         except MieleLogicError as err:
+            self.last_error = str(err) or type(err).__name__
             self._errors += 1
             backoff = min(self._normal_interval(self.config_entry) * self._errors, MAX_ERROR_BACKOFF)
             self.update_interval = backoff
             raise UpdateFailed(str(err)) from err
 
         self._errors = 0
+        self.last_error = None
         data.mine = {k for k in machines if self.tracker.is_mine(k)}
         data.finish = {
             k: t for k in data.mine if (t := self.tracker.finish_time(k)) is not None
@@ -271,6 +316,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         if reservations.get("ResultOK", True):
             data.reservations = parse_reservations(reservations, tz)
             data.max_reservations = reservations.get("MaxUserReservations")
+        if timetable.get("MachineTimeTables") and reservations.get("ResultOK", True):
+            self._planning_ok_at = now
 
         next_min = self._option(CONF_NEXT_MIN_MINUTES, DEFAULT_NEXT_MIN_MINUTES)
         all_windows = free_windows(data.timetable, data.machines, self.laundry, now, tz, next_min)
@@ -286,8 +333,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             if w.start <= horizon
         ]
         data.notify_windows = notify
-        if not timetable.get("MachineTimeTables"):
-            # Don't compare against an empty answer; it would look like
+        if not timetable.get("MachineTimeTables") or not self._fresh(self._states_ok_at, now):
+            # Don't compare against an empty or old answer; it would look like
             # everything just became free.
             return
         self._check_watchdog(

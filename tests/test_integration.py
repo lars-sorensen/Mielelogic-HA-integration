@@ -279,3 +279,56 @@ async def test_blueprints_installed(hass: HomeAssistant, aioclient_mock: Aiohttp
     assert (target / "mine.yaml").read_text() == "x"
     assert (target / "watchdog.yaml").read_text() != "old"
     shutil.rmtree(target, ignore_errors=True)
+
+
+async def test_outage_never_looks_like_free_machines(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    """MieleLogic failing, or answering without data, hides machines and windows."""
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    freezer.move_to("2026-12-20T17:00:00+01:00")
+    timetable = tt((1, [slot("2026-12-20T17:00:00", "2026-12-20T19:00:00")]))
+    mock_all(aioclient_mock, [machine(1, 1, "Idle")], timetable)
+    e = entry()
+    e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get("binary_sensor.vaskeriet_mielelogic_connection").state == "on"
+    assert hass.states.get("sensor.klatvask_1_status").state == "idle"
+
+    # MieleLogic keeps answering "Push" without machine states.
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(AUTH_URL, json=TOKEN)
+    aioclient_mock.get(STATES, json={"ResultOK": True, "ResultText": "Push", "MachineStates": []})
+    aioclient_mock.get(TIMETABLE, json=timetable)
+    aioclient_mock.get(RESERVATIONS, json={"ResultOK": True, "Reservations": []})
+    with patch("custom_components.mielelogic.api.PUSH_RETRY_DELAY", 0):
+        for _ in range(4):
+            freezer.tick(dt.timedelta(minutes=5, seconds=1))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+    # Still fine for a while, but after 15 minutes the old "Ledig" is gone.
+    assert hass.states.get("sensor.klatvask_1_status").state == "unavailable"
+    assert hass.states.get("sensor.vaskeriet_next_available_klatvask").state == "unavailable"
+    conn = hass.states.get("binary_sensor.vaskeriet_mielelogic_connection")
+    assert conn.state == "off"
+    assert conn.attributes["machine_states_from"].startswith("2026-12-20T17:00")
+
+    # Requests failing outright: everything unavailable, connection off.
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(AUTH_URL, json=TOKEN)
+    aioclient_mock.get(STATES, status=503)
+    freezer.tick(dt.timedelta(minutes=10, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.klatvask_1_status").state == "unavailable"
+    conn = hass.states.get("binary_sensor.vaskeriet_mielelogic_connection")
+    assert conn.state == "off" and "503" in conn.attributes["last_error"]
+
+    # Back again.
+    mock_all(aioclient_mock, [machine(1, 2, "Time left", "30 min")], timetable)
+    freezer.tick(dt.timedelta(minutes=31))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.klatvask_1_status").state == "running"
+    assert hass.states.get("binary_sensor.vaskeriet_mielelogic_connection").state == "on"
