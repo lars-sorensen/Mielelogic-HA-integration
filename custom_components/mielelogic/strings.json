@@ -93,6 +93,9 @@
       },
       "my_laundry_active": {
         "name": "My laundry running"
+      },
+      "connection": {
+        "name": "MieleLogic connection"
       }
     },
     "calendar": {

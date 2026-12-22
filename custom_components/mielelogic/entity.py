@@ -28,6 +28,25 @@ class MieleLogicEntity(CoordinatorEntity[MieleLogicCoordinator]):
         )
 
 
+class MieleLogicPlanningEntity(MieleLogicEntity):
+    """Laundry entity built on the timetable and reservations.
+
+    Unavailable while that data is old, so a MieleLogic outage never shows up
+    as free machines.
+    """
+
+    # Free windows that start now also depend on the live machine states.
+    _needs_states = False
+
+    @property
+    def available(self) -> bool:
+        return (
+            super().available
+            and self.coordinator.planning_fresh
+            and (self.coordinator.states_fresh or not self._needs_states)
+        )
+
+
 class MieleLogicMachineEntity(CoordinatorEntity[MieleLogicCoordinator]):
     """Entity on one machine's device."""
 
@@ -53,4 +72,8 @@ class MieleLogicMachineEntity(CoordinatorEntity[MieleLogicCoordinator]):
 
     @property
     def available(self) -> bool:
-        return super().available and self.machine is not None
+        return (
+            super().available
+            and self.machine is not None
+            and self.coordinator.states_fresh
+        )

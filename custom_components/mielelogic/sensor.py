@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .coordinator import MieleLogicConfigEntry, MieleLogicCoordinator
-from .entity import MieleLogicEntity, MieleLogicMachineEntity
+from .entity import MieleLogicEntity, MieleLogicMachineEntity, MieleLogicPlanningEntity
 from .logic import STATUSES
 
 
@@ -147,7 +147,7 @@ class MyFinishSensor(MieleLogicEntity, SensorEntity):
         }
 
 
-class ReservationsSensor(MieleLogicEntity, SensorEntity):
+class ReservationsSensor(MieleLogicPlanningEntity, SensorEntity):
     _attr_native_unit_of_measurement = "reservationer"
 
     def __init__(self, coordinator: MieleLogicCoordinator) -> None:
@@ -175,7 +175,7 @@ class ReservationsSensor(MieleLogicEntity, SensorEntity):
         }
 
 
-class NextReservationSensor(MieleLogicEntity, SensorEntity):
+class NextReservationSensor(MieleLogicPlanningEntity, SensorEntity):
     _attr_device_class = SensorDeviceClass.TIMESTAMP
 
     def __init__(self, coordinator: MieleLogicCoordinator) -> None:
@@ -199,8 +199,10 @@ class NextReservationSensor(MieleLogicEntity, SensorEntity):
         return {"machine": res.machine, "name": names.get(res.machine), "end": res.end.isoformat()}
 
 
-class NextAvailableSensor(MieleLogicEntity, SensorEntity):
+class NextAvailableSensor(MieleLogicPlanningEntity, SensorEntity):
     """Next free time of at least N minutes for one machine type."""
+
+    _needs_states = True
 
     _attr_device_class = SensorDeviceClass.TIMESTAMP
 
@@ -227,8 +229,10 @@ class NextAvailableSensor(MieleLogicEntity, SensorEntity):
         return attrs
 
 
-class FreeWindowsSensor(MieleLogicEntity, SensorEntity):
+class FreeWindowsSensor(MieleLogicPlanningEntity, SensorEntity):
     """How many long free windows there are (the ones you get notified about)."""
+
+    _needs_states = True
 
     _attr_native_unit_of_measurement = "vinduer"
 
