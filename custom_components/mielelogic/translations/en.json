@@ -44,10 +44,10 @@
           "next_available_min_minutes": "'Next available' needs at least (minutes)",
           "notify_min_minutes": "Notify about free windows of at least (minutes)",
           "notify_horizon_hours": "Only windows within (hours)",
-          "local_page": "Read time left from the laundry's own status page during my washes"
+          "local_page": "Read the laundry's own status page (time left and the machines MieleLogic leaves out)"
         },
         "data_description": {
-          "local_page": "MieleLogic hides the time left while a machine is reserved. This reads it from the laundry's own page with your account's sign-in link, at most every 2 minutes."
+          "local_page": "MieleLogic hides the time left while a machine is reserved. This reads it from the laundry's own page with your account's sign-in link, about every 5 minutes (at most every 2 while you wash)."
         }
       }
     }

@@ -37,6 +37,7 @@ async def async_get_config_entry_diagnostics(
                 {"machine": p.machine, "time": p.time.isoformat()} for p in coordinator.payments
             ],
             "extra_machines": {k: asdict(m) for k, m in data.extra_machines.items()},
+            "page_machines": {k: asdict(m) for k, m in data.page_machines.items()},
         },
         "reservations": [
             {"machine": r.machine, "start": r.start.isoformat(), "end": r.end.isoformat()}

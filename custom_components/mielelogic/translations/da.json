@@ -44,10 +44,10 @@
           "next_available_min_minutes": "'Næste ledige' kræver mindst (minutter)",
           "notify_min_minutes": "Giv besked om ledige vinduer på mindst (minutter)",
           "notify_horizon_hours": "Kun vinduer inden for (timer)",
-          "local_page": "Læs resttid fra vaskeriets egen statusside, når jeg vasker"
+          "local_page": "Læs vaskeriets egen statusside (resttid og de maskiner, MieleLogic udelader)"
         },
         "data_description": {
-          "local_page": "MieleLogic skjuler resttiden, mens en maskine er reserveret. Her læses den fra vaskeriets egen side med din kontos login-link, højst hvert 2. minut."
+          "local_page": "MieleLogic skjuler resttiden, mens en maskine er reserveret. Her læses den fra vaskeriets egen side med din kontos login-link, cirka hvert 5. minut (højst hvert 2., mens du vasker)."
         }
       }
     }

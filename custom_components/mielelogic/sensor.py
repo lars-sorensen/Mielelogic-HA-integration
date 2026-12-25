@@ -36,7 +36,7 @@ async def async_setup_entry(
     @callback
     def _add_new() -> None:
         new: list[SensorEntity] = []
-        for key in coordinator.data.machines:
+        for key in [*coordinator.data.machines, *coordinator.data.page_machines]:
             if key not in known_machines:
                 known_machines.add(key)
                 new += [
@@ -111,6 +111,8 @@ class MachineFinishSensor(MieleLogicMachineEntity, SensorEntity):
     def native_value(self) -> dt.datetime | None:
         if self.machine_key in self.coordinator.data.finish:
             return self.coordinator.data.finish[self.machine_key]
+        if self.machine_key in self.coordinator.data.page_finish:
+            return self.coordinator.data.page_finish[self.machine_key]
         return self.coordinator.tracker.finish_time(self.machine_key)
 
 

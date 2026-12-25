@@ -55,7 +55,7 @@ class MieleLogicMachineEntity(CoordinatorEntity[MieleLogicCoordinator]):
     def __init__(self, coordinator: MieleLogicCoordinator, machine_key: str, key: str) -> None:
         super().__init__(coordinator)
         self.machine_key = machine_key
-        machine = coordinator.data.machines[machine_key]
+        machine = coordinator.machine(machine_key)
         self._attr_unique_id = f"{machine_key}_{key}"
         self._attr_translation_key = key
         self._attr_device_info = DeviceInfo(
@@ -68,12 +68,12 @@ class MieleLogicMachineEntity(CoordinatorEntity[MieleLogicCoordinator]):
 
     @property
     def machine(self) -> Machine | None:
-        return self.coordinator.data.machines.get(self.machine_key)
+        return self.coordinator.machine(self.machine_key)
 
     @property
     def available(self) -> bool:
         return (
             super().available
             and self.machine is not None
-            and self.coordinator.states_fresh
+            and self.coordinator.machine_fresh(self.machine_key)
         )
