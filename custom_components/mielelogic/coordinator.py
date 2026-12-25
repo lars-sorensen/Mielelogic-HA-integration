@@ -40,9 +40,11 @@ from .const import (
     EVENT_LAUNDRY_SOON,
     EVENT_WATCHDOG_EXPIRED,
     EVENT_WATCHDOG_FOUND,
+    FAST_BELOW_MINUTES,
     FAST_INTERVAL,
     LOCAL_PAGE_BACKOFF,
-    LOCAL_PAGE_INTERVAL,
+    LOCAL_PAGE_MAX_INTERVAL,
+    LOCAL_PAGE_MIN_INTERVAL,
     LOCAL_PAGE_PAYMENT_AGE,
     LOCAL_PAGE_START_SLACK,
     MAX_ERROR_BACKOFF,
@@ -53,7 +55,6 @@ from .const import (
     PLANNING_REFRESH,
     RATE_LIMIT_BACKOFF,
     SOON_MINUTES,
-    SOON_RESERVATION,
     STALE_AFTER,
     WATCHDOG_HORIZON,
     WATCHDOG_INTERVAL,
@@ -378,9 +379,6 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
 
     # -------------------------------------------------------- status page
 
-    def _in_reservation(self, now: dt.datetime) -> bool:
-        return any(r.start <= now < r.end for r in self._data.reservations)
-
     async def _async_refresh_payments(self, now: dt.datetime, tz: dt.tzinfo) -> None:
         tx = await self.client.async_get_transactions(now - PAYMENT_LOOKBACK, now)
         self.payments = parse_payments(tx, tz)
@@ -396,13 +394,11 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         )
 
     async def _async_update_local(self, now: dt.datetime) -> None:
-        """Read the laundry's own page, only while you may be washing.
+        """Read the laundry's own page, only while you wash.
 
         A failure here never fails the update: the API data still stands.
         """
-        if self._local is None or not (
-            self._in_reservation(now) or self.local_runs or self._paid_wash_pending(now)
-        ):
+        if self._local is None or not (self.local_runs or self._paid_wash_pending(now)):
             return
         if self._local_next is not None and now < self._local_next:
             return
@@ -414,11 +410,14 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
                 _LOGGER.warning("Could not read the laundry's status page: %s", err)
             self.local_error = str(err)
             return
-        # A little slack, so polling every minute hits every second poll.
-        self._local_next = now + LOCAL_PAGE_INTERVAL - dt.timedelta(seconds=10)
         self.local_error = None
         self.local_ok_at = now
         self.local_runs.update(status, now)
+        left = min((run.remaining for run in self.local_runs.current(now)), default=0)
+        wait = dt.timedelta(minutes=left / 2)
+        wait = min(max(wait, LOCAL_PAGE_MIN_INTERVAL), LOCAL_PAGE_MAX_INTERVAL)
+        # A little slack, so the poll that lands on the minute counts.
+        self._local_next = now + wait - dt.timedelta(seconds=10)
         if not self.local_runs:
             self._payments_done = now - LOCAL_PAGE_START_SLACK
 
@@ -491,10 +490,11 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
     def _next_interval(self, now: dt.datetime) -> dt.timedelta:
         data = self._data
         if data.my_active:
-            return FAST_INTERVAL
-        for res in data.reservations:
-            if res.start - SOON_RESERVATION <= now <= res.end:
+            # Without a finish time yet, look again soon.
+            left = min(data.finish.values(), default=now) - now
+            if left <= dt.timedelta(minutes=FAST_BELOW_MINUTES):
                 return FAST_INTERVAL
+            return self._normal_interval(self.config_entry)
         if self.watchdog_active:
             return WATCHDOG_NIGHT_INTERVAL if now.hour in NIGHT_HOURS else WATCHDOG_INTERVAL
         if now.hour in NIGHT_HOURS:
