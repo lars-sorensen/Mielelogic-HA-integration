@@ -10,6 +10,7 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     BooleanSelector,
@@ -22,22 +23,31 @@ from homeassistant.helpers.selector import (
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
+    TimeSelector,
 )
 
 from .api import MieleLogicAuthError, MieleLogicClient, MieleLogicError
 from .const import (
+    CONF_CLOSES,
     CONF_LAUNDRY,
     CONF_LAUNDRY_NAME,
     CONF_LOCAL_PAGE,
     CONF_NEXT_MIN_MINUTES,
     CONF_NOTIFY_HORIZON_HOURS,
     CONF_NOTIFY_MIN_MINUTES,
+    CONF_OPENS,
     CONF_SCAN_MINUTES,
     CONF_SCOPE,
+    CONF_WATCHDOG_HORIZON_HOURS,
+    CONF_WATCHDOG_MAX_HOURS,
+    DEFAULT_CLOSES,
     DEFAULT_NEXT_MIN_MINUTES,
     DEFAULT_NOTIFY_HORIZON_HOURS,
     DEFAULT_NOTIFY_MIN_MINUTES,
+    DEFAULT_OPENS,
     DEFAULT_SCAN_MINUTES,
+    DEFAULT_WATCHDOG_HORIZON_HOURS,
+    DEFAULT_WATCHDOG_MAX_HOURS,
     DOMAIN,
     SCOPES,
 )
@@ -196,8 +206,30 @@ def _number(minimum: int, maximum: int, step: int = 1, unit: str = "min") -> Num
     )
 
 
+# The settings page: section -> setting -> (default, selector).
+_SETTINGS: dict[str, dict[str, tuple[Any, Any]]] = {
+    "free_times": {
+        CONF_NEXT_MIN_MINUTES: (DEFAULT_NEXT_MIN_MINUTES, _number(15, 300, 5)),
+        CONF_NOTIFY_MIN_MINUTES: (DEFAULT_NOTIFY_MIN_MINUTES, _number(15, 300)),
+        CONF_NOTIFY_HORIZON_HOURS: (DEFAULT_NOTIFY_HORIZON_HOURS, _number(1, 336, unit="h")),
+    },
+    "watchdog": {
+        CONF_WATCHDOG_HORIZON_HOURS: (DEFAULT_WATCHDOG_HORIZON_HOURS, _number(1, 336, unit="h")),
+        CONF_WATCHDOG_MAX_HOURS: (DEFAULT_WATCHDOG_MAX_HOURS, _number(1, 336, unit="h")),
+    },
+    "status_page": {
+        CONF_LOCAL_PAGE: (False, BooleanSelector()),
+        CONF_OPENS: (DEFAULT_OPENS, TimeSelector()),
+        CONF_CLOSES: (DEFAULT_CLOSES, TimeSelector()),
+    },
+    "updates": {
+        CONF_SCAN_MINUTES: (DEFAULT_SCAN_MINUTES, _number(2, 30)),
+    },
+}
+
+
 class MieleLogicOptionsFlow(OptionsFlow):
-    """Polling and notification settings."""
+    """The settings page. Settings are stored flat, whatever section they are in."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -205,33 +237,22 @@ class MieleLogicOptionsFlow(OptionsFlow):
         if user_input is not None:
             return self.async_create_entry(
                 data={
-                    k: bool(v) if k == CONF_LOCAL_PAGE else int(v) for k, v in user_input.items()
+                    # Number fields give floats.
+                    key: int(value) if isinstance(value, float) else value
+                    for fields in user_input.values()
+                    for key, value in fields.items()
                 }
             )
-        opts = self.config_entry.options
-        return self.async_show_form(
-            step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_SCAN_MINUTES,
-                        default=opts.get(CONF_SCAN_MINUTES, DEFAULT_SCAN_MINUTES),
-                    ): _number(2, 30),
-                    vol.Required(
-                        CONF_NEXT_MIN_MINUTES,
-                        default=opts.get(CONF_NEXT_MIN_MINUTES, DEFAULT_NEXT_MIN_MINUTES),
-                    ): _number(15, 300, 5),
-                    vol.Required(
-                        CONF_NOTIFY_MIN_MINUTES,
-                        default=opts.get(CONF_NOTIFY_MIN_MINUTES, DEFAULT_NOTIFY_MIN_MINUTES),
-                    ): _number(15, 300, 1),
-                    vol.Required(
-                        CONF_NOTIFY_HORIZON_HOURS,
-                        default=opts.get(CONF_NOTIFY_HORIZON_HOURS, DEFAULT_NOTIFY_HORIZON_HOURS),
-                    ): _number(1, 336, 1, "h"),
-                    vol.Required(
-                        CONF_LOCAL_PAGE, default=opts.get(CONF_LOCAL_PAGE, False)
-                    ): BooleanSelector(),
-                }
-            ),
-        )
+        options = self.config_entry.options
+        schema = {
+            vol.Required(name): section(
+                vol.Schema(
+                    {
+                        vol.Required(key, default=options.get(key, default)): selector
+                        for key, (default, selector) in fields.items()
+                    }
+                )
+            )
+            for name, fields in _SETTINGS.items()
+        }
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))

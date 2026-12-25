@@ -24,16 +24,24 @@ from .api import (
     MieleLogicRateLimitError,
 )
 from .const import (
+    CONF_CLOSES,
     CONF_LAUNDRY,
     CONF_LOCAL_PAGE,
     CONF_NEXT_MIN_MINUTES,
     CONF_NOTIFY_HORIZON_HOURS,
     CONF_NOTIFY_MIN_MINUTES,
+    CONF_OPENS,
     CONF_SCAN_MINUTES,
+    CONF_WATCHDOG_HORIZON_HOURS,
+    CONF_WATCHDOG_MAX_HOURS,
+    DEFAULT_CLOSES,
     DEFAULT_NEXT_MIN_MINUTES,
     DEFAULT_NOTIFY_HORIZON_HOURS,
     DEFAULT_NOTIFY_MIN_MINUTES,
+    DEFAULT_OPENS,
     DEFAULT_SCAN_MINUTES,
+    DEFAULT_WATCHDOG_HORIZON_HOURS,
+    DEFAULT_WATCHDOG_MAX_HOURS,
     DOMAIN,
     EVENT_FREE_WINDOW,
     EVENT_LAUNDRY_FINISHED,
@@ -42,7 +50,6 @@ from .const import (
     EVENT_WATCHDOG_FOUND,
     FAST_INTERVAL,
     LOCAL_PAGE_BACKOFF,
-    LOCAL_PAGE_HOURS,
     LOCAL_PAGE_INTERVAL,
     LOCAL_PAGE_PAYMENT_AGE,
     LOCAL_PAGE_START_SLACK,
@@ -56,9 +63,7 @@ from .const import (
     RATE_LIMIT_BACKOFF,
     SOON_MINUTES,
     STALE_AFTER,
-    WATCHDOG_HORIZON,
     WATCHDOG_INTERVAL,
-    WATCHDOG_MAX_DURATION,
     WATCHDOG_NIGHT_INTERVAL,
 )
 from .local_page import (
@@ -186,6 +191,15 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
     def _option(self, key: str, default: int) -> int:
         return int(self.config_entry.options.get(key, default))
 
+    def _laundry_open(self, now: dt.datetime) -> bool:
+        """Whether now is within the opening hours, which may pass midnight."""
+        options = self.config_entry.options
+        opens = dt.time.fromisoformat(options.get(CONF_OPENS, DEFAULT_OPENS))
+        closes = dt.time.fromisoformat(options.get(CONF_CLOSES, DEFAULT_CLOSES))
+        if opens < closes:
+            return opens <= now.time() < closes
+        return now.time() >= opens or now.time() < closes
+
     # ----------------------------------------------------------- machines
 
     def machine(self, key: str) -> Machine | None:
@@ -214,7 +228,9 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         user_id is the Home Assistant user who turned it on: the events then
         name that user's phones, so only they get the notification.
         """
-        self._data.watchdog_until = until or dt_util.now() + WATCHDOG_MAX_DURATION
+        self._data.watchdog_until = until or dt_util.now() + dt.timedelta(
+            hours=self._option(CONF_WATCHDOG_MAX_HOURS, DEFAULT_WATCHDOG_MAX_HOURS)
+        )
         self._data.watchdog_found = None
         self._data.watchdog_user = user_id
         self._planning_dirty = True
@@ -240,7 +256,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         data = self._data
         if data.watchdog_until is None:
             return
-        found = [w for w in windows if w.start <= now + WATCHDOG_HORIZON]
+        horizon = self._option(CONF_WATCHDOG_HORIZON_HOURS, DEFAULT_WATCHDOG_HORIZON_HOURS)
+        found = [w for w in windows if w.start <= now + dt.timedelta(hours=horizon)]
         if found:
             first = found[0]
             data.watchdog_found = first
@@ -261,6 +278,10 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
                 EVENT_WATCHDOG_EXPIRED,
                 {
                     "laundry": self.laundry,
+                    "min_minutes": self._option(
+                        CONF_NOTIFY_MIN_MINUTES, DEFAULT_NOTIFY_MIN_MINUTES
+                    ),
+                    "horizon_hours": horizon,
                     "user_id": data.watchdog_user,
                     "notify": self._user_notify_services(),
                 },
@@ -491,7 +512,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         due = self._local_next is None or now >= self._local_next
         if not (due or just_paid):
             return
-        if now.hour not in LOCAL_PAGE_HOURS and not (
+        if not self._laundry_open(now) and not (
             self.local_runs or self._paid_wash_pending(now)
         ):
             return  # the laundry is closed; only a late wash of yours still counts

@@ -12,12 +12,22 @@ CONF_SCAN_MINUTES = "scan_minutes"
 CONF_NOTIFY_MIN_MINUTES = "notify_min_minutes"
 CONF_NOTIFY_HORIZON_HOURS = "notify_horizon_hours"
 CONF_NEXT_MIN_MINUTES = "next_available_min_minutes"
+CONF_WATCHDOG_HORIZON_HOURS = "watchdog_horizon_hours"
+CONF_WATCHDOG_MAX_HOURS = "watchdog_max_hours"
 CONF_LOCAL_PAGE = "local_page"
+CONF_OPENS = "opens"
+CONF_CLOSES = "closes"
 
 DEFAULT_SCAN_MINUTES = 5
 DEFAULT_NOTIFY_MIN_MINUTES = 72  # 1.2 hours
 DEFAULT_NOTIFY_HORIZON_HOURS = 48
 DEFAULT_NEXT_MIN_MINUTES = 70
+# How far ahead the watchdog looks, and how long it keeps looking.
+DEFAULT_WATCHDOG_HORIZON_HOURS = 48
+DEFAULT_WATCHDOG_MAX_HOURS = 48
+# When the laundry is open. The same time twice means around the clock.
+DEFAULT_OPENS = "07:00:00"
+DEFAULT_CLOSES = "21:00:00"
 
 SCOPES = {"DA": "Danmark", "NO": "Norge"}
 
@@ -27,7 +37,6 @@ NIGHT_INTERVAL = timedelta(minutes=15)
 NIGHT_HOURS = range(6)
 # The laundry's own status page is read about every 5 minutes while the laundry
 # is open, and every minute while you wash. Leave it alone when it fails.
-LOCAL_PAGE_HOURS = range(7, 21)
 LOCAL_PAGE_INTERVAL = timedelta(minutes=5)
 LOCAL_PAGE_BACKOFF = timedelta(minutes=10)
 # You wash after a payment of yours this recent,
@@ -58,9 +67,7 @@ EVENT_LAUNDRY_FINISHED = f"{DOMAIN}_laundry_finished"
 EVENT_WATCHDOG_FOUND = f"{DOMAIN}_watchdog_found"
 EVENT_WATCHDOG_EXPIRED = f"{DOMAIN}_watchdog_expired"
 
-# Watchdog: look for a free time within this horizon, checking often.
-WATCHDOG_HORIZON = timedelta(hours=48)
-WATCHDOG_MAX_DURATION = timedelta(hours=48)
+# How often the watchdog checks.
 WATCHDOG_INTERVAL = timedelta(minutes=2)
 WATCHDOG_NIGHT_INTERVAL = timedelta(minutes=10)
 

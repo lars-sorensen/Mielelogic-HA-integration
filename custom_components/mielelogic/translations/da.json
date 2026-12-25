@@ -39,15 +39,47 @@
     "step": {
       "init": {
         "title": "Indstillinger",
-        "data": {
-          "scan_minutes": "Hent hvert (minutter, når intet af dit kører)",
-          "next_available_min_minutes": "'Næste ledige' kræver mindst (minutter)",
-          "notify_min_minutes": "Giv besked om ledige vinduer på mindst (minutter)",
-          "notify_horizon_hours": "Kun vinduer inden for (timer)",
-          "local_page": "Læs vaskeriets egen statusside (resttid og de maskiner, MieleLogic udelader)"
-        },
-        "data_description": {
-          "local_page": "MieleLogic skjuler resttiden, mens en maskine er reserveret. Her læses den fra vaskeriets egen side med din kontos login-link, cirka hvert 5. minut (hvert minut, mens du vasker)."
+        "sections": {
+          "free_times": {
+            "name": "Ledige tider",
+            "data": {
+              "next_available_min_minutes": "'Næste ledige' kræver mindst",
+              "notify_min_minutes": "Et langt ledigt vindue er mindst",
+              "notify_horizon_hours": "Vis lange vinduer inden for"
+            },
+            "data_description": {
+              "notify_min_minutes": "Gælder også vagthunden."
+            }
+          },
+          "watchdog": {
+            "name": "Vagthund",
+            "data": {
+              "watchdog_horizon_hours": "Led efter tider inden for",
+              "watchdog_max_hours": "Giv op efter"
+            }
+          },
+          "status_page": {
+            "name": "Vaskeriets computer",
+            "description": "MieleLogic skjuler resttiden, mens en maskine er reserveret. Den kan læses fra vaskeriets egen side med din kontos login-link.",
+            "data": {
+              "local_page": "Læs vaskeriets egen statusside",
+              "opens": "Vaskeriet åbner",
+              "closes": "Vaskeriet lukker"
+            },
+            "data_description": {
+              "local_page": "Giver resttid og de maskiner, MieleLogic udelader. Læses cirka hvert 5. minut, og hvert minut, mens du vasker.",
+              "closes": "Uden for åbningstiden læses siden kun, hvis du vasker. Samme tid begge steder betyder døgnåbent."
+            }
+          },
+          "updates": {
+            "name": "Opdatering",
+            "data": {
+              "scan_minutes": "Spørg MieleLogic hvert"
+            },
+            "data_description": {
+              "scan_minutes": "Gælder, når intet af dit kører. Mens du vasker, er det hvert minut, og kl. 00-06 højst hvert 15. minut."
+            }
+          }
         }
       }
     }

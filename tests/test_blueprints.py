@@ -147,3 +147,34 @@ async def test_laundry_done_updates_one_message_per_machine(hass: HomeAssistant)
         ("✅ Færdig", "mielelogic_vask_3444_5"),
     ]
     assert " ".join(calls[0].data["message"].split()) == "Stor vask 5 er færdig ca. kl. 12:59."
+
+
+async def test_watchdog_giving_up_names_the_settings(hass: HomeAssistant) -> None:
+    target = Path(hass.config.path("blueprints", "automation", "mielelogic"))
+    await hass.async_add_executor_job(
+        lambda: (
+            target.mkdir(parents=True, exist_ok=True),
+            shutil.copy(BLUEPRINTS / "watchdog.yaml", target),
+        )
+    )
+    calls = async_mock_service(hass, "notify", "mobile_app_my_phone")
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "use_blueprint": {
+                    "path": "mielelogic/watchdog.yaml", "input": {"notify_device": []}
+                }
+            }
+        },
+    )
+    await hass.async_block_till_done()
+    hass.bus.async_fire(
+        "mielelogic_watchdog_expired",
+        {"notify": ["mobile_app_my_phone"], "min_minutes": 90, "horizon_hours": 24},
+    )
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    text = " ".join(calls[0].data["message"].split())
+    assert text == "Der kom ingen ledig tid på mindst 1,5 t inden for de næste 24 timer."
