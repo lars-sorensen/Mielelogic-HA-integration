@@ -36,6 +36,10 @@ blueprint:
       selector:
         text:
 mode: queued
+# Triggers cannot see "variables", only "trigger_variables".
+trigger_variables:
+  minutes_before: !input minutes_before
+  finish_sensor: !input finish_sensor
 variables:
   notify_device: !input notify_device
   device_targets: >
@@ -46,8 +50,6 @@ variables:
     {{ ns.t }}
   targets: "{{ device_targets }}"
   open_path: !input open_path
-  minutes_before: !input minutes_before
-  finish_sensor: !input finish_sensor
 trigger:
   - trigger: template
     id: soon

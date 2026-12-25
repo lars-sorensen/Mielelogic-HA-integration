@@ -35,10 +35,12 @@ blueprint:
       selector:
         text:
 mode: queued
-variables:
-  open_path: !input open_path
+# Triggers cannot see "variables", only "trigger_variables".
+trigger_variables:
   minutes_before: !input minutes_before
   reservation_sensor: !input reservation_sensor
+variables:
+  open_path: !input open_path
   notify_device: !input notify_device
   device_targets: >
     {% set ns = namespace(t=[]) %}
