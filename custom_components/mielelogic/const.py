@@ -27,9 +27,10 @@ FAST_INTERVAL = timedelta(minutes=1)
 FAST_BELOW_MINUTES = 15
 NIGHT_INTERVAL = timedelta(minutes=15)
 NIGHT_HOURS = range(6)
-# The laundry's own status page is read about every 5 minutes, but not at night.
-# While you wash, day or night, the next look comes after half the time left,
-# within these limits. Leave it alone when it fails.
+# The laundry's own status page is read about every 5 minutes while the laundry
+# is open. While you wash the next look comes after half the time left, within
+# these limits. Leave it alone when it fails.
+LOCAL_PAGE_HOURS = range(7, 21)
 LOCAL_PAGE_MIN_INTERVAL = timedelta(minutes=2)
 LOCAL_PAGE_MAX_INTERVAL = timedelta(minutes=5)
 LOCAL_PAGE_BACKOFF = timedelta(minutes=10)

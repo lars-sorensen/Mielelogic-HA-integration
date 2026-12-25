@@ -43,6 +43,7 @@ from .const import (
     FAST_BELOW_MINUTES,
     FAST_INTERVAL,
     LOCAL_PAGE_BACKOFF,
+    LOCAL_PAGE_HOURS,
     LOCAL_PAGE_MAX_INTERVAL,
     LOCAL_PAGE_MIN_INTERVAL,
     LOCAL_PAGE_PAYMENT_AGE,
@@ -488,8 +489,10 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         )
         if not just_paid and self._local_next is not None and now < self._local_next:
             return
-        if now.hour in NIGHT_HOURS and not (self.local_runs or self._paid_wash_pending(now)):
-            return  # nobody needs to see the other machines at night
+        if now.hour not in LOCAL_PAGE_HOURS and not (
+            self.local_runs or self._paid_wash_pending(now)
+        ):
+            return  # the laundry is closed; only a late wash of yours still counts
         self._local_paid = paid
         try:
             status = await self._local.async_get_status()
