@@ -302,6 +302,7 @@ async def test_settings_page(
     await hass.config_entries.options.async_configure(
         flow["flow_id"],
         {
+            "messages": {},
             "free_times": {"notify_min_minutes": 90.0},
             "watchdog": {CONF_WATCHDOG_MAX_HOURS: 12.0},
             "status_page": {CONF_LOCAL_PAGE: True, CONF_CLOSES: "22:30:00"},
@@ -313,7 +314,7 @@ async def test_settings_page(
         "next_available_min_minutes": 70, "notify_min_minutes": 90, "notify_horizon_hours": 48,
         "watchdog_horizon_hours": 48, "watchdog_max_hours": 12,
         "local_page": True, "opens": "07:00:00", "closes": "22:30:00",
-        "scan_minutes": 7,
+        "scan_minutes": 7, "done_minutes": 5, "reminder_minutes": 15,
     }
     e.runtime_data.start_watchdog()
     left = e.runtime_data.data.watchdog_until - dt_util.now()

@@ -20,6 +20,7 @@ from homeassistant.helpers.selector import (
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -29,28 +30,39 @@ from homeassistant.helpers.selector import (
 from .api import MieleLogicAuthError, MieleLogicClient, MieleLogicError
 from .const import (
     CONF_CLOSES,
+    CONF_DONE_MINUTES,
+    CONF_DONE_TO,
+    CONF_FREE_WINDOW_TO,
     CONF_LAUNDRY,
     CONF_LAUNDRY_NAME,
     CONF_LOCAL_PAGE,
     CONF_NEXT_MIN_MINUTES,
     CONF_NOTIFY_HORIZON_HOURS,
     CONF_NOTIFY_MIN_MINUTES,
+    CONF_OPEN_PATH,
     CONF_OPENS,
+    CONF_REMINDER_MINUTES,
+    CONF_REMINDER_TO,
     CONF_SCAN_MINUTES,
     CONF_SCOPE,
     CONF_WATCHDOG_HORIZON_HOURS,
     CONF_WATCHDOG_MAX_HOURS,
+    CONF_WATCHDOG_TO,
     DEFAULT_CLOSES,
+    DEFAULT_DONE_MINUTES,
     DEFAULT_NEXT_MIN_MINUTES,
     DEFAULT_NOTIFY_HORIZON_HOURS,
     DEFAULT_NOTIFY_MIN_MINUTES,
     DEFAULT_OPENS,
+    DEFAULT_REMINDER_MINUTES,
     DEFAULT_SCAN_MINUTES,
     DEFAULT_WATCHDOG_HORIZON_HOURS,
     DEFAULT_WATCHDOG_MAX_HOURS,
     DOMAIN,
     SCOPES,
+    SOON_MINUTES,
 )
+from .notifications import STARTER, async_recipient_choices
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -206,6 +218,16 @@ def _number(minimum: int, maximum: int, step: int = 1, unit: str = "min") -> Num
     )
 
 
+def _recipients(choices: dict[str, str]) -> SelectSelector:
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=[SelectOptionDict(value=k, label=v) for k, v in choices.items()],
+            multiple=True,
+            mode=SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+
 # The settings page: section -> setting -> (default, selector).
 _SETTINGS: dict[str, dict[str, tuple[Any, Any]]] = {
     "free_times": {
@@ -244,15 +266,34 @@ class MieleLogicOptionsFlow(OptionsFlow):
                 }
             )
         options = self.config_entry.options
-        schema = {
-            vol.Required(name): section(
-                vol.Schema(
-                    {
-                        vol.Required(key, default=options.get(key, default)): selector
-                        for key, (default, selector) in fields.items()
-                    }
-                )
-            )
-            for name, fields in _SETTINGS.items()
+        choices = await async_recipient_choices(self.hass)
+        # Whatever is no longer there can't be shown, nor saved again.
+        to = _recipients(choices)
+        starter = "Den, der tænder vagthunden" if self._danish else "Whoever turns the watchdog on"
+        watchdog_choices = {STARTER: f"🐕 {starter}", **choices}
+        messages: dict[str, tuple[Any, Any]] = {
+            CONF_DONE_TO: ([], to),
+            CONF_DONE_MINUTES: (DEFAULT_DONE_MINUTES, _number(1, SOON_MINUTES)),
+            CONF_REMINDER_TO: ([], to),
+            CONF_REMINDER_MINUTES: (DEFAULT_REMINDER_MINUTES, _number(1, 120)),
+            CONF_WATCHDOG_TO: ([], _recipients(watchdog_choices)),
+            CONF_FREE_WINDOW_TO: ([], to),
+            CONF_OPEN_PATH: ("", TextSelector()),
         }
+        schema: dict[Any, Any] = {}
+        for name, fields in {"messages": messages, **_SETTINGS}.items():
+            inner: dict[Any, Any] = {}
+            for key, (default, selector) in fields.items():
+                value = options.get(key, default)
+                if isinstance(default, list):
+                    value = [v for v in value if v in watchdog_choices]
+                if default in ([], ""):  # may be left empty
+                    inner[vol.Optional(key, description={"suggested_value": value})] = selector
+                else:
+                    inner[vol.Required(key, default=value)] = selector
+            schema[vol.Required(name)] = section(vol.Schema(inner))
         return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))
+
+    @property
+    def _danish(self) -> bool:
+        return self.hass.config.language.startswith("da")

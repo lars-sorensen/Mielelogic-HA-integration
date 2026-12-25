@@ -102,6 +102,11 @@ adgangskoden, beder HA dig selv om at logge ind igen.
 Enheder og tjenester → MieleLogic → *Konfigurer* (tandhjulet). Værdierne her er
 standarden, når du ikke har ændret noget.
 
+- **Beskeder:** hvem der får besked om færdig vask, kommende vasketid, vagthundens
+  fund og nye ledige tider, og hvor mange minutter før. Vælg mellem husstandens
+  brugere (alle deres telefoner), enkelte telefoner og andre enheder, der kan
+  modtage beskeder. Vagthunden kan også sende til den, der tændte den. Ingen er
+  valgt som standard. Slå egne automationer fra, der sender det samme.
 - **Ledige tider:** hvor lang en tid skal være for at tælle som *Næste ledige*
   (70 min) og som langt ledigt vindue (72 min), og hvor langt frem de lange
   vinduer vises (48 timer).
@@ -111,8 +116,8 @@ standarden, når du ikke har ændret noget.
   (kl. 7-21).
 - **Opdatering:** hvor ofte MieleLogic bliver spurgt (5 min).
 
-Hvilke telefoner der får besked, og hvor mange minutter før, vælges i de
-automationer, du laver ud fra blueprints.
+Vil du selv bestemme teksterne eller gøre noget andet end at sende en besked, kan
+du i stedet bruge blueprints nedenfor.
 
 ## Resttid på en booket maskine
 

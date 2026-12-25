@@ -40,6 +40,25 @@
       "init": {
         "title": "Settings",
         "sections": {
+          "messages": {
+            "name": "Messages",
+            "description": "Choose people (all their phones) or single devices. Without recipients the message is not sent. If you already have an automation that sends the same message, turn it off, or you will get it twice.",
+            "data": {
+              "done_to": "Laundry done: send to",
+              "done_minutes": "Almost done: this long before",
+              "reminder_to": "Reservation reminder: send to",
+              "reminder_minutes": "Reminder: this long before",
+              "watchdog_to": "Watchdog: send to",
+              "free_window_to": "New long free time: send to",
+              "open_path": "Open when a message is tapped"
+            },
+            "data_description": {
+              "done_to": "One message when the laundry is almost done, and one when it is done.",
+              "watchdog_to": "The message has a Book button on phones.",
+              "free_window_to": "Sent every time a long time becomes free, also without the watchdog.",
+              "open_path": "A page in Home Assistant (e.g. /lovelace) or a full address. May be empty."
+            }
+          },
           "free_times": {
             "name": "Free times",
             "data": {
