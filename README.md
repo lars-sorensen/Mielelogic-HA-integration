@@ -102,10 +102,11 @@ adgangskoden, beder HA dig selv om at logge ind igen.
 MieleLogic viser kun "Reserveret indtil ...", mens en maskine er booket, også
 når den vasker. Computeren i vaskeriet kender stadig resttiden. Under
 *MieleLogic → Konfigurer* kan du slå til, at den læses derfra. Det er slået fra
-som standard. Integrationen bruger kontoens eget login-link, læser kun
-statussiden, kun fra du har betalt for en vask, og til vasken er færdig, hvert 10.
-minut først og oftere mod slutningen (højst hvert andet minut).
-Kun dine egne vaske bruges, og hverken linket eller kortnumre gemmes. Spørg
+som standard. Integrationen bruger kontoens eget login-link og læser kun
+statussiden, cirka hvert 5. minut (sjældnere om natten) og højst hvert andet
+minut, mens du vasker. Siden viser også de maskiner, MieleLogic udelader; de får
+deres egne sensorer med status og resttid. Hverken linket eller kortnumre
+gemmes, og af andres vaske bruges kun maskinens status og tid. Spørg
 gerne vaskeriets ejer, før du slår det til.
 
 Når sluttiden er kendt, tæller Home Assistant selv ned. "Snart færdig" kommer

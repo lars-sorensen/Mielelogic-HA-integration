@@ -25,7 +25,7 @@ async def async_setup_entry(
     @callback
     def _add_new() -> None:
         new = []
-        for key in coordinator.data.machines:
+        for key in [*coordinator.data.machines, *coordinator.data.page_machines]:
             if key not in known:
                 known.add(key)
                 new += [MachineRunning(coordinator, key), MachineMine(coordinator, key)]

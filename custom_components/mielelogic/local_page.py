@@ -2,11 +2,12 @@
 
 MieleLogic's API only says "Reserved until ..." for a machine that runs during a
 reservation. The computer in the laundry still knows the time left, and
-MieleLogic hands out a sign-in link to its page with the account details.
+MieleLogic hands out a sign-in link to its page with the account details. The
+page also lists machines the API leaves out.
 
-Only GET requests to that one page are made. Runs that were not paid with the
-account's own card are dropped while parsing, and neither the link (it holds a
-session code) nor any card number is logged or stored.
+Only GET requests to that one page are made. Of each machine only its number,
+group, kind, state and time are kept, plus whether the run is your own. Neither
+the link (it holds a session code) nor any card number is logged or stored.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import datetime as dt
 import math
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -23,6 +24,13 @@ from urllib.parse import urljoin, urlsplit
 import aiohttp
 
 from .api import MieleLogicClient, MieleLogicError
+from .logic import (
+    STATUS_BUSY,
+    STATUS_IDLE,
+    STATUS_RESERVED,
+    STATUS_RUNNING,
+    STATUS_UNKNOWN,
+)
 
 LOCAL_TIMEOUT = 20
 # The only links that are ever followed: the status page of a unit.
@@ -30,6 +38,9 @@ _STATUS_LINK_RE = re.compile(r"^/fwd/\d{1,3}(?:\.\d{1,3}){3}/?(?:\?CP=1)?$")
 _REMAINING_RE = re.compile(r"(?:Resttid|Time left)\s*:?\s*(\d+)\s*min", re.IGNORECASE)
 _CARD_RE = re.compile(r"-\s*(\d+)")
 _BUSY_RE = re.compile(r"\b(?:optaget|busy|in use)\b", re.IGNORECASE)
+_RESERVED_RE = re.compile(r"reserv", re.IGNORECASE)
+_FREE_RE = re.compile(r"\b(?:standby|ledig|idle|available|free)\b", re.IGNORECASE)
+_CLOCK_RE = re.compile(r"(\d{1,2})[:.](\d{2})")
 
 
 class LocalPageError(Exception):
@@ -51,6 +62,18 @@ class LocalRun:
 
 
 @dataclass(frozen=True)
+class PageMachine:
+    """One washer or dryer as the page shows it, whoever uses it."""
+
+    number: int
+    name: str
+    kind: str
+    status: str
+    remaining: int | None = None
+    reserved_until: str | None = None
+
+
+@dataclass(frozen=True)
 class LocalStatus:
     """What one look at the page said."""
 
@@ -59,6 +82,8 @@ class LocalStatus:
     unclear: frozenset[int]
     # Not in use.
     idle: frozenset[int] = frozenset()
+    # Every washer and dryer on the page.
+    machines: dict[int, PageMachine] = field(default_factory=dict, compare=False)
 
 
 class _TableParser(HTMLParser):
@@ -116,6 +141,7 @@ def parse_status(html: str, laundry: int, cards: Iterable[str]) -> LocalStatus |
     mine: dict[int, LocalRun] = {}
     unclear: set[int] = set()
     idle: set[int] = set()
+    machines: dict[int, PageMachine] = {}
     for row in _parse(html).rows:
         texts = [text for text, _ in row]
         if {"Nr:", "SerieNr:", "Status:"} <= set(texts):
@@ -128,22 +154,47 @@ def parse_status(html: str, laundry: int, cards: Iterable[str]) -> LocalStatus |
             continue
         status, title = row[columns["Status:"]]
         remaining = _REMAINING_RE.search(title)
+        model = texts[columns["Tekst:"]] if "Tekst:" in columns else ""
+        group = texts[columns["Gruppe:"]] if "Gruppe:" in columns else ""
+        kind = {"PWM": "washer", "PDR": "dryer"}.get(model[:3], "other")
+        name = group or ("Tørretumbler" if kind == "dryer" else "Maskine")
+        if kind != "other":  # the page lists its own control computers too
+            machines[int(number)] = _page_machine(
+                int(number), name, kind, status, title, remaining
+            )
         if remaining is None:
             (unclear if _BUSY_RE.search(status) else idle).add(int(number))
             continue
         card = _CARD_RE.search(title, remaining.end())
         if card is None or card.group(1) not in own:
             continue
-        model = texts[columns["Tekst:"]] if "Tekst:" in columns else ""
-        group = texts[columns["Gruppe:"]] if "Gruppe:" in columns else ""
-        kind = {"PWM": "washer", "PDR": "dryer"}.get(model[:3], "other")
         mine[int(number)] = LocalRun(
             number=int(number),
-            name=group or ("Tørretumbler" if kind == "dryer" else "Maskine"),
+            name=name,
             kind=kind,
             remaining=int(remaining.group(1)),
         )
-    return LocalStatus(mine, frozenset(unclear), frozenset(idle)) if columns else None
+    if not columns:
+        return None
+    return LocalStatus(mine, frozenset(unclear), frozenset(idle), machines)
+
+
+def _page_machine(
+    number: int, name: str, kind: str, status: str, title: str, remaining: re.Match[str] | None
+) -> PageMachine:
+    """A row's state. The title may hold a card number, so only times are taken."""
+    if remaining is not None:
+        return PageMachine(number, name, kind, STATUS_RUNNING, int(remaining.group(1)))
+    if _BUSY_RE.search(status):
+        return PageMachine(number, name, kind, STATUS_BUSY)
+    if _RESERVED_RE.search(title) or _RESERVED_RE.search(status):
+        until = _CLOCK_RE.search(title)
+        return PageMachine(
+            number, name, kind, STATUS_RESERVED,
+            reserved_until=f"{int(until.group(1)):02d}:{until.group(2)}" if until else None,
+        )
+    free = _FREE_RE.search(title) or _FREE_RE.search(status)
+    return PageMachine(number, name, kind, STATUS_IDLE if free else STATUS_UNKNOWN)
 
 
 def status_links(html: str, base: str) -> list[str]:

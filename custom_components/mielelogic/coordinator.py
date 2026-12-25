@@ -62,8 +62,15 @@ from .const import (
     WATCHDOG_MAX_DURATION,
     WATCHDOG_NIGHT_INTERVAL,
 )
-from .local_page import LocalPageClient, LocalPageError, LocalRuns, local_cookie_jar
+from .local_page import (
+    LocalPageClient,
+    LocalPageError,
+    LocalRuns,
+    LocalStatus,
+    local_cookie_jar,
+)
 from .logic import (
+    FINISH_JITTER,
     STATUS_IDLE,
     STATUS_RUNNING,
     Machine,
@@ -91,6 +98,9 @@ class MieleLogicData:
     # Your running machines that MieleLogic's API leaves out.
     extra_machines: dict[str, Machine] = field(default_factory=dict)
     mine: set[str] = field(default_factory=set)
+    # Machines only the status page knows, whoever uses them.
+    page_machines: dict[str, Machine] = field(default_factory=dict)
+    page_finish: dict[str, dt.datetime] = field(default_factory=dict)
     finish: dict[str, dt.datetime] = field(default_factory=dict)
     reservations: list[Reservation] = field(default_factory=list)
     max_reservations: int | None = None
@@ -140,6 +150,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
                 client,
                 self.laundry,
             )
+        # The newest payment of yours at the last look at the page.
+        self._local_paid: dt.datetime | None = None
         self.local_runs = LocalRuns()
         self._local_idle: set[str] = set()
         self._local_next: dt.datetime | None = None
@@ -172,6 +184,20 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
 
     def _option(self, key: str, default: int) -> int:
         return int(self.config_entry.options.get(key, default))
+
+    # ----------------------------------------------------------- machines
+
+    def machine(self, key: str) -> Machine | None:
+        """A machine from the API, or else from the status page."""
+        data = self._data
+        return (
+            data.machines.get(key) or data.extra_machines.get(key) or data.page_machines.get(key)
+        )
+
+    def machine_fresh(self, key: str) -> bool:
+        if key in self._data.machines:
+            return self.states_fresh
+        return key in self._data.extra_machines or self._fresh(self.local_ok_at)
 
     # ----------------------------------------------------------- watchdog
 
@@ -356,6 +382,10 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         await self._async_update_local(now)
         tracked, local_mine = self._with_local_runs(self._api_machines, old, now)
         data.machines = {k: tracked[k] for k in self._api_machines}
+        # The API may have caught up on a machine the page had alone.
+        data.page_machines = {
+            k: m for k, m in data.page_machines.items() if k not in self._api_machines
+        }
         data.extra_machines = {
             k: m for k, m in tracked.items() if k not in self._api_machines and m.active
         }
@@ -440,14 +470,24 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         )
 
     async def _async_update_local(self, now: dt.datetime) -> None:
-        """Read the laundry's own page, only while you wash.
+        """Read the laundry's own page when it is due, or right after you paid.
 
         A failure here never fails the update: the API data still stands.
         """
-        if self._local is None or not (self.local_runs or self._paid_wash_pending(now)):
+        if self._local is None:
             return
-        if self._local_next is not None and now < self._local_next:
+        paid = max(
+            (p.time for p in self.payments if p.laundry in (None, self.laundry)), default=None
+        )
+        just_paid = (
+            paid is not None
+            and self._paid_wash_pending(now)
+            and (self._local_paid is None or paid > self._local_paid)
+            and self.local_error is None
+        )
+        if not just_paid and self._local_next is not None and now < self._local_next:
             return
+        self._local_paid = paid
         try:
             status = await self._local.async_get_status()
         except Exception as err:  # noqa: BLE001 - an odd page must not stop the rest
@@ -461,14 +501,45 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self.local_error = None
         self.local_ok_at = now
         self.local_runs.update(status, now)
+        self._update_page_machines(status, now)
         self._local_idle = {f"{self.laundry}_{n}" for n in status.idle}
         left = min((run.remaining for run in self.local_runs.current(now)), default=0)
-        wait = dt.timedelta(minutes=left / 2)
-        wait = min(max(wait, LOCAL_PAGE_MIN_INTERVAL), LOCAL_PAGE_MAX_INTERVAL)
+        wait = LOCAL_PAGE_MAX_INTERVAL
+        if self.local_runs or self._paid_wash_pending(now):
+            wait = min(max(dt.timedelta(minutes=left / 2), LOCAL_PAGE_MIN_INTERVAL), wait)
         # A little slack, so the poll that lands on the minute counts.
         self._local_next = now + wait - dt.timedelta(seconds=10)
         if not self.local_runs:
             self._payments_done = now - LOCAL_PAGE_START_SLACK
+
+    def _update_page_machines(self, status: LocalStatus, now: dt.datetime) -> None:
+        """Keep the machines the API leaves out as the page shows them."""
+        data = self._data
+        spelling = self._spelling(self._api_machines)
+        machines: dict[str, Machine] = {}
+        finish: dict[str, dt.datetime] = {}
+        for number, seen in status.machines.items():
+            key = f"{self.laundry}_{number}"
+            if key in self._api_machines:
+                continue
+            machines[key] = Machine(
+                laundry=self.laundry, number=number,
+                name=spelling.get("".join(seen.name.split()).casefold(), seen.name),
+                kind=seen.kind, status=seen.status, remaining=seen.remaining,
+                reserved_until=seen.reserved_until, text1="", text2="", color=None, symbol=None,
+            )
+            if seen.remaining is not None:
+                end = (now + dt.timedelta(minutes=seen.remaining)).replace(second=0, microsecond=0)
+                old = data.page_finish.get(key)
+                # Only move it when the estimate really changes.
+                finish[key] = old if old and abs(end - old) < FINISH_JITTER else end
+        data.page_machines = machines
+        data.page_finish = finish
+
+    @staticmethod
+    def _spelling(machines: dict[str, Machine]) -> dict[str, str]:
+        """The API's way of writing each group name ("Stor vask", not "Storvask")."""
+        return {"".join(m.name.split()).casefold(): m.name for m in machines.values()}
 
     def _with_local_runs(
         self, machines: dict[str, Machine], old: set[str], now: dt.datetime
@@ -480,7 +551,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             if key not in tracked:
                 tracked[key] = replace(machine, status=STATUS_IDLE, remaining=None)
         mine: set[str] = set()
-        spelling = {"".join(m.name.split()).casefold(): m.name for m in machines.values()}
+        spelling = self._spelling(machines)
         for run in self.local_runs.current(now):
             key = f"{self.laundry}_{run.number}"
             known = tracked.get(key)

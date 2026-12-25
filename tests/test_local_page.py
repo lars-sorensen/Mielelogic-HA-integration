@@ -240,17 +240,12 @@ async def test_page_is_left_alone(
     hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Never read without the option, nor when you are not washing."""
+    """Never read without the option."""
     mock_laundry(aioclient_mock, page())
     e = entry()
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
     await tick(hass, freezer, 3)
-    assert page_calls(aioclient_mock) == []
-    freezer.move_to("2026-12-25T14:30:00+01:00")
-    hass.config_entries.async_update_entry(e, options={CONF_LOCAL_PAGE: True})
-    await hass.async_block_till_done()
-    await tick(hass, freezer, 6)
     assert page_calls(aioclient_mock) == []
 
 
@@ -268,7 +263,6 @@ async def test_wash_without_reservation(
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
     await tick(hass, freezer, 3)
-    assert page_calls(aioclient_mock) == []
 
     running = page(row(6, "Storvask", "PWM 908", "Optaget,K", left(30)))
     mock_laundry(aioclient_mock, running, booked=False, transactions=paid)
@@ -283,7 +277,7 @@ async def test_wash_without_reservation(
     assert finished == [6]
     before = len(page_calls(aioclient_mock))
     await tick(hass, freezer, 12)
-    assert len(page_calls(aioclient_mock)) == before  # the wash is over: leave the page alone
+    assert len(page_calls(aioclient_mock)) - before <= 3  # over: back to every 5 minutes
 
 
 async def test_options_flow_saves_switch(
@@ -310,7 +304,7 @@ async def test_few_reads_per_wash(
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
     await tick(hass, freezer, 10)
-    assert page_calls(aioclient_mock) == []  # reserved, but not washing
+    assert str([c[1] for c in page_calls(aioclient_mock)]).count("/fwd/") <= 3  # not washing
 
     paid = [{**PAID[0], "TransactionTime": "2026-12-25T12:11:00"}]
     reads = 0
@@ -319,7 +313,7 @@ async def test_few_reads_per_wash(
         mock_laundry(aioclient_mock, html, transactions=paid)
         await tick(hass, freezer)
         reads += str([c[1] for c in page_calls(aioclient_mock)]).count("/fwd/")
-    assert 5 <= reads <= 15
+    assert 8 <= reads <= 18
     assert hass.states.get("binary_sensor.vaskeriet_my_laundry_running").state == "on"
 
 
@@ -373,7 +367,7 @@ async def test_signs_in_again_when_the_session_ended(
     aioclient_mock._mocks = [m for m in aioclient_mock._mocks if str(m._url) != PAGE]
     aioclient_mock.get(PAGE, status=401)
     await run_until(hass, freezer, "12:12")
-    assert [str(c[1]) for c in page_calls(aioclient_mock)] == [PAGE, LOGIN]
+    assert [str(c[1]) for c in page_calls(aioclient_mock)] [:2] == [PAGE, LOGIN]
     assert e.runtime_data.local_error is None
 
 
@@ -482,3 +476,47 @@ async def test_odd_page_does_not_stop_the_rest(
     assert hass.states.get("sensor.stor_vask_5_status").state == "reserved"
     ours = [r.getMessage() for r in caplog.records if "mielelogic" in r.name]
     assert not any("SECRETCODE" in m for m in ours)
+
+
+async def test_machines_only_the_page_knows(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Read also when you don't wash; others' runs show up but are never yours."""
+    html = page(
+        row(6, "Storvask", "PWM 908", "Optaget,K", left(30, "555")),
+        row(7, "", "PDR 514", "Standby", "Ledig "),
+        row(8, "", "XKM", "Standby", "Ledig "),
+    )
+    mock_laundry(aioclient_mock, html, booked=False)
+    e = local_entry()
+    e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    await hass.async_block_till_done()
+
+    assert hass.states.get("sensor.stor_vask_6_status").state == "running"
+    assert hass.states.get("sensor.stor_vask_6_status").attributes["is_mine"] is False
+    assert hass.states.get("sensor.stor_vask_6_finishes").state != "unknown"
+    assert hass.states.get("sensor.torretumbler_7_status").state == "idle"
+    assert hass.states.get("sensor.maskine_8_status") is None
+    assert hass.states.get("binary_sensor.vaskeriet_my_laundry_running").state == "off"
+
+    before = len(page_calls(aioclient_mock))
+    await tick(hass, freezer, 30)
+    assert 4 <= len([c for c in page_calls(aioclient_mock)[before:] if "/fwd/" in str(c[1])]) <= 7
+
+    aioclient_mock.clear_requests()
+    mock_laundry(aioclient_mock, "<html>nej</html>", booked=False)
+    await tick(hass, freezer, 30)
+    assert hass.states.get("sensor.stor_vask_6_status").state == "unavailable"
+
+
+def test_parse_every_machine() -> None:
+    html = page(
+        row(4, "Storvask", "PWM 907", "Standby", "Reserveret indtil i morgen kl.  9:00"),
+        row(6, "Storvask", "PWM 908", "Optaget,K", left(7, "555")),
+    )
+    status = parse_status(html, LAUNDRY, [CARD])
+    assert (status.machines[4].status, status.machines[4].reserved_until) == ("reserved", "09:00")
+    assert (status.machines[6].status, status.machines[6].remaining) == ("running", 7)
+    assert not status.mine and "555" not in repr(status)
