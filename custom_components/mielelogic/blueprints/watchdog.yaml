@@ -2,11 +2,11 @@ blueprint:
   name: MieleLogic – vagthund (akut vasketid)
   description: >
     Tænd kontakten "Vagthund: find ledig tid", og få besked så snart der er
-    en ledig tid på mindst 1,2 time (indstillingen for lange vinduer) inden
-    for de næste 48 timer. Beskeden går kun til den, der tændte vagthunden,
+    en ledig tid, der er lang nok (standard 1,2 time) og ligger inden for de
+    næste 48 timer. Begge dele kan ændres under MieleLogic → Konfigurer. Beskeden går kun til den, der tændte vagthunden,
     og har knapperne Annuller og Book (eller tiden bookes automatisk, hvis du
     slår det til). Vagthunden slukker selv, når den har fundet en tid, eller
-    efter 48 timer.
+    efter den tid, der er valgt samme sted (standard 48 timer).
   domain: automation
   input:
     notify_device:
@@ -136,7 +136,10 @@ actions:
           - variables:
               targets: "{{ trigger.event.data.notify | default([], true) }}"
               title: "🐕 Vagthunden gav op"
-              message: Der kom ingen ledig tid på mindst 1,2 time inden for 48 timer.
+              message: >
+                Der kom ingen ledig tid på mindst
+                {{ ((trigger.event.data.min_minutes | default(72)) / 60) | round(1) | string | replace('.', ',') }} t
+                inden for de næste {{ trigger.event.data.horizon_hours | default(48) }} timer.
       - conditions: "{{ trigger.event.data.action is defined and trigger.event.data.action.startswith('MIELELOGIC_WD_BOOK|') }}"
         sequence:
           - variables:

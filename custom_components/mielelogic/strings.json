@@ -39,15 +39,66 @@
     "step": {
       "init": {
         "title": "Settings",
-        "data": {
-          "scan_minutes": "Poll every (minutes, when nothing of yours runs)",
-          "next_available_min_minutes": "'Next available' needs at least (minutes)",
-          "notify_min_minutes": "Notify about free windows of at least (minutes)",
-          "notify_horizon_hours": "Only windows within (hours)",
-          "local_page": "Read the laundry's own status page (time left and the machines MieleLogic leaves out)"
-        },
-        "data_description": {
-          "local_page": "MieleLogic hides the time left while a machine is reserved. This reads it from the laundry's own page with your account's sign-in link, about every 5 minutes (every minute while you wash)."
+        "sections": {
+          "messages": {
+            "name": "Messages",
+            "description": "Choose people (all their phones) or single devices. Without recipients the message is not sent. If you already have an automation that sends the same message, turn it off, or you will get it twice.",
+            "data": {
+              "done_to": "Laundry done: send to",
+              "done_minutes": "Almost done: this long before",
+              "reminder_to": "Reservation reminder: send to",
+              "reminder_minutes": "Reminder: this long before",
+              "watchdog_to": "Watchdog: send to",
+              "free_window_to": "New long free time: send to",
+              "open_path": "Open when a message is tapped"
+            },
+            "data_description": {
+              "done_to": "One message when the laundry is almost done, and one when it is done.",
+              "watchdog_to": "The message has a Book button on phones.",
+              "free_window_to": "Sent every time a long time becomes free, also without the watchdog.",
+              "open_path": "A page in Home Assistant (e.g. /lovelace) or a full address. May be empty."
+            }
+          },
+          "free_times": {
+            "name": "Free times",
+            "data": {
+              "next_available_min_minutes": "'Next available' needs at least",
+              "notify_min_minutes": "A long free window is at least",
+              "notify_horizon_hours": "Show long windows within"
+            },
+            "data_description": {
+              "notify_min_minutes": "Also used by the watchdog."
+            }
+          },
+          "watchdog": {
+            "name": "Watchdog",
+            "data": {
+              "watchdog_horizon_hours": "Look for times within",
+              "watchdog_max_hours": "Give up after"
+            }
+          },
+          "status_page": {
+            "name": "The laundry's computer",
+            "description": "MieleLogic hides the time left while a machine is reserved. It can be read from the laundry's own page with your account's sign-in link.",
+            "data": {
+              "local_page": "Read the laundry's own status page",
+              "opens": "The laundry opens",
+              "closes": "The laundry closes"
+            },
+            "data_description": {
+              "local_page": "Gives time left and the machines MieleLogic leaves out. Read about every 5 minutes, and every minute while you wash.",
+              "closes": "Outside opening hours the page is only read if you are washing. The same time twice means open around the clock."
+            }
+          },
+          "updates": {
+            "name": "Updates",
+            "data": {
+              "scan_minutes": "Ask MieleLogic every"
+            },
+            "data_description": {
+              "scan_minutes": "Used when nothing of yours runs. While you wash it is every minute, and from 00 to 06 at most every 15 minutes."
+            }
+          }
         }
       }
     }

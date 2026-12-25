@@ -14,7 +14,6 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
-from homeassistant.util import slugify
 
 from .api import (
     MieleLogicAuthError,
@@ -24,16 +23,24 @@ from .api import (
     MieleLogicRateLimitError,
 )
 from .const import (
+    CONF_CLOSES,
     CONF_LAUNDRY,
     CONF_LOCAL_PAGE,
     CONF_NEXT_MIN_MINUTES,
     CONF_NOTIFY_HORIZON_HOURS,
     CONF_NOTIFY_MIN_MINUTES,
+    CONF_OPENS,
     CONF_SCAN_MINUTES,
+    CONF_WATCHDOG_HORIZON_HOURS,
+    CONF_WATCHDOG_MAX_HOURS,
+    DEFAULT_CLOSES,
     DEFAULT_NEXT_MIN_MINUTES,
     DEFAULT_NOTIFY_HORIZON_HOURS,
     DEFAULT_NOTIFY_MIN_MINUTES,
+    DEFAULT_OPENS,
     DEFAULT_SCAN_MINUTES,
+    DEFAULT_WATCHDOG_HORIZON_HOURS,
+    DEFAULT_WATCHDOG_MAX_HOURS,
     DOMAIN,
     EVENT_FREE_WINDOW,
     EVENT_LAUNDRY_FINISHED,
@@ -42,7 +49,6 @@ from .const import (
     EVENT_WATCHDOG_FOUND,
     FAST_INTERVAL,
     LOCAL_PAGE_BACKOFF,
-    LOCAL_PAGE_HOURS,
     LOCAL_PAGE_INTERVAL,
     LOCAL_PAGE_PAYMENT_AGE,
     LOCAL_PAGE_START_SLACK,
@@ -56,9 +62,7 @@ from .const import (
     RATE_LIMIT_BACKOFF,
     SOON_MINUTES,
     STALE_AFTER,
-    WATCHDOG_HORIZON,
     WATCHDOG_INTERVAL,
-    WATCHDOG_MAX_DURATION,
     WATCHDOG_NIGHT_INTERVAL,
 )
 from .local_page import (
@@ -86,6 +90,7 @@ from .logic import (
     parse_payments,
     parse_reservations,
 )
+from .notifications import Notifier, user_phone_services
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -140,6 +145,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self.client = client
         self.laundry = int(entry.data[CONF_LAUNDRY])
         self.tracker = OwnershipTracker()
+        self.notifier = Notifier(hass, self)
         self._data = MieleLogicData()
         # Machines as the API reports them, before the status page is added.
         self._api_machines: dict[str, Machine] = {}
@@ -186,6 +192,15 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
     def _option(self, key: str, default: int) -> int:
         return int(self.config_entry.options.get(key, default))
 
+    def _laundry_open(self, now: dt.datetime) -> bool:
+        """Whether now is within the opening hours, which may pass midnight."""
+        options = self.config_entry.options
+        opens = dt.time.fromisoformat(options.get(CONF_OPENS, DEFAULT_OPENS))
+        closes = dt.time.fromisoformat(options.get(CONF_CLOSES, DEFAULT_CLOSES))
+        if opens < closes:
+            return opens <= now.time() < closes
+        return now.time() >= opens or now.time() < closes
+
     # ----------------------------------------------------------- machines
 
     def machine(self, key: str) -> Machine | None:
@@ -214,24 +229,12 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         user_id is the Home Assistant user who turned it on: the events then
         name that user's phones, so only they get the notification.
         """
-        self._data.watchdog_until = until or dt_util.now() + WATCHDOG_MAX_DURATION
+        self._data.watchdog_until = until or dt_util.now() + dt.timedelta(
+            hours=self._option(CONF_WATCHDOG_MAX_HOURS, DEFAULT_WATCHDOG_MAX_HOURS)
+        )
         self._data.watchdog_found = None
         self._data.watchdog_user = user_id
         self._planning_dirty = True
-
-    def _user_notify_services(self) -> list[str]:
-        """notify services (mobile_app_*) of the phones of the watchdog's user."""
-        user_id = self._data.watchdog_user
-        if not user_id:
-            return []
-        services = []
-        for entry in self.hass.config_entries.async_entries("mobile_app"):
-            if entry.data.get("user_id") != user_id or not entry.data.get("device_name"):
-                continue
-            service = f"mobile_app_{slugify(entry.data['device_name'])}"
-            if self.hass.services.has_service("notify", service):
-                services.append(service)
-        return services
 
     def stop_watchdog(self) -> None:
         self._data.watchdog_until = None
@@ -240,7 +243,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         data = self._data
         if data.watchdog_until is None:
             return
-        found = [w for w in windows if w.start <= now + WATCHDOG_HORIZON]
+        horizon = self._option(CONF_WATCHDOG_HORIZON_HOURS, DEFAULT_WATCHDOG_HORIZON_HOURS)
+        found = [w for w in windows if w.start <= now + dt.timedelta(hours=horizon)]
         if found:
             first = found[0]
             data.watchdog_found = first
@@ -250,9 +254,10 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
                 {
                     **first.as_dict(),
                     "laundry": self.laundry,
+                    "config_entry_id": self.config_entry.entry_id,
                     "alternatives": [w.as_dict() for w in found[1:4]],
                     "user_id": data.watchdog_user,
-                    "notify": self._user_notify_services(),
+                    "notify": user_phone_services(self.hass, data.watchdog_user),
                 },
             )
         elif now >= data.watchdog_until:
@@ -261,8 +266,13 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
                 EVENT_WATCHDOG_EXPIRED,
                 {
                     "laundry": self.laundry,
+                    "config_entry_id": self.config_entry.entry_id,
+                    "min_minutes": self._option(
+                        CONF_NOTIFY_MIN_MINUTES, DEFAULT_NOTIFY_MIN_MINUTES
+                    ),
+                    "horizon_hours": horizon,
                     "user_id": data.watchdog_user,
-                    "notify": self._user_notify_services(),
+                    "notify": user_phone_services(self.hass, data.watchdog_user),
                 },
             )
 
@@ -432,6 +442,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             "machine_name": name,
             "type": kind,
             "laundry": self.laundry,
+            "config_entry_id": self.config_entry.entry_id,
         }
 
     @callback
@@ -439,6 +450,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         """Every minute: announce from the known finish time, whatever polling does."""
         if self._data.finish:
             self._fire_soon(dt_util.now())
+        self.notifier.async_remind(dt_util.now())
 
     def _fire_soon(self, now: dt.datetime) -> None:
         """Announce every whole minute left once per run, also ones a poll skipped."""
@@ -491,7 +503,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         due = self._local_next is None or now >= self._local_next
         if not (due or just_paid):
             return
-        if now.hour not in LOCAL_PAGE_HOURS and not (
+        if not self._laundry_open(now) and not (
             self.local_runs or self._paid_wash_pending(now)
         ):
             return  # the laundry is closed; only a late wash of yours still counts
@@ -635,7 +647,12 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         )
         for window in new_windows(self._previous_notify, notify):
             self.hass.bus.async_fire(
-                EVENT_FREE_WINDOW, {**window.as_dict(), "laundry": self.laundry}
+                EVENT_FREE_WINDOW,
+                {
+                    **window.as_dict(),
+                    "laundry": self.laundry,
+                    "config_entry_id": self.config_entry.entry_id,
+                },
             )
         self._previous_notify = notify
 

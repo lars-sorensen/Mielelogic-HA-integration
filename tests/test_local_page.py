@@ -14,7 +14,10 @@ from yarl import URL
 
 from custom_components.mielelogic.api import AUTH_URL
 from custom_components.mielelogic.const import (
+    CONF_CLOSES,
     CONF_LOCAL_PAGE,
+    CONF_OPENS,
+    CONF_WATCHDOG_MAX_HOURS,
     EVENT_LAUNDRY_FINISHED,
     EVENT_LAUNDRY_SOON,
 )
@@ -286,18 +289,63 @@ async def test_wash_without_reservation(
     assert len(page_calls(aioclient_mock)) - before <= 3  # over: back to every 5 minutes
 
 
-async def test_options_flow_saves_switch(
+async def test_settings_page(
     hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker
 ) -> None:
+    """Settings from before the sections are kept, and stored flat as before."""
     mock_laundry(aioclient_mock, page())
     e = entry()
     e.add_to_hass(hass)
+    hass.config_entries.async_update_entry(e, options={"scan_minutes": 7})
     assert await hass.config_entries.async_setup(e.entry_id)
     flow = await hass.config_entries.options.async_init(e.entry_id)
-    await hass.config_entries.options.async_configure(flow["flow_id"], {CONF_LOCAL_PAGE: True})
+    await hass.config_entries.options.async_configure(
+        flow["flow_id"],
+        {
+            "messages": {},
+            "free_times": {"notify_min_minutes": 90.0},
+            "watchdog": {CONF_WATCHDOG_MAX_HOURS: 12.0},
+            "status_page": {CONF_LOCAL_PAGE: True, CONF_CLOSES: "22:30:00"},
+            "updates": {},
+        },
+    )
     await hass.async_block_till_done()
-    assert e.options[CONF_LOCAL_PAGE] is True
-    assert e.options["scan_minutes"] == 5
+    assert e.options == {
+        "next_available_min_minutes": 70, "notify_min_minutes": 90, "notify_horizon_hours": 48,
+        "watchdog_horizon_hours": 48, "watchdog_max_hours": 12,
+        "local_page": True, "opens": "07:00:00", "closes": "22:30:00",
+        "scan_minutes": 7, "done_minutes": 5, "reminder_minutes": 15,
+    }
+    e.runtime_data.start_watchdog()
+    left = e.runtime_data.data.watchdog_until - dt_util.now()
+    assert dt.timedelta(hours=11, minutes=59) < left <= dt.timedelta(hours=12)
+
+
+@pytest.mark.parametrize(
+    ("opens", "closes", "open_at"),
+    [
+        ("07:00:00", "21:00:00", {"07:00", "12:00", "20:59"}),
+        ("06:30:00", "01:00:00", {"00:59", "07:00", "12:00", "20:59", "21:00"}),
+        ("00:00:00", "00:00:00", {"00:59", "03:00", "07:00", "12:00", "20:59", "21:00"}),
+    ],
+)
+async def test_opening_hours(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    opens: str, closes: str, open_at: set[str],
+) -> None:
+    mock_laundry(aioclient_mock, page())
+    e = local_entry()
+    e.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        e, options={**e.options, CONF_OPENS: opens, CONF_CLOSES: closes}
+    )
+    assert await hass.config_entries.async_setup(e.entry_id)
+    times = ["00:59", "03:00", "07:00", "12:00", "20:59", "21:00"]
+    today = dt_util.now()
+    assert open_at == {
+        t for t in times
+        if e.runtime_data._laundry_open(today.replace(hour=int(t[:2]), minute=int(t[3:])))
+    }
 
 
 async def test_a_read_every_minute_of_a_wash(

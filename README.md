@@ -97,6 +97,28 @@ adgangskoden, beder HA dig selv om at logge ind igen.
 4. Enheder og tjenester → Tilføj integration → *MieleLogic*. Log ind med din
    MieleLogic-konto og vælg land.
 
+## Indstillinger
+
+Enheder og tjenester → MieleLogic → *Konfigurer* (tandhjulet). Værdierne her er
+standarden, når du ikke har ændret noget.
+
+- **Beskeder:** hvem der får besked om færdig vask, kommende vasketid, vagthundens
+  fund og nye ledige tider, og hvor mange minutter før. Vælg mellem husstandens
+  brugere (alle deres telefoner), enkelte telefoner og andre enheder, der kan
+  modtage beskeder. Vagthunden kan også sende til den, der tændte den. Ingen er
+  valgt som standard. Slå egne automationer fra, der sender det samme.
+- **Ledige tider:** hvor lang en tid skal være for at tælle som *Næste ledige*
+  (70 min) og som langt ledigt vindue (72 min), og hvor langt frem de lange
+  vinduer vises (48 timer).
+- **Vagthund:** hvor langt frem den leder (48 timer), og hvornår den giver op
+  (48 timer).
+- **Vaskeriets computer:** om statussiden læses (fra), og vaskeriets åbningstid
+  (kl. 7-21).
+- **Opdatering:** hvor ofte MieleLogic bliver spurgt (5 min).
+
+Vil du selv bestemme teksterne eller gøre noget andet end at sende en besked, kan
+du i stedet bruge blueprints nedenfor.
+
 ## Resttid på en booket maskine
 
 MieleLogic viser kun "Reserveret indtil ...", mens en maskine er booket, også
@@ -104,7 +126,7 @@ når den vasker. Computeren i vaskeriet kender stadig resttiden. Under
 *MieleLogic → Konfigurer* kan du slå til, at den læses derfra. Det er slået fra
 som standard. Integrationen bruger kontoens eget login-link og læser kun
 statussiden, cirka hvert 5. minut og hvert minut, mens du vasker.
-Kl. 21-07 læses den kun, hvis du vasker. Siden viser også de maskiner,
+Uden for åbningstiden læses den kun, hvis du vasker. Siden viser også de maskiner,
 MieleLogic udelader; de får deres egne sensorer med status og resttid. Hverken
 linket eller kortnumre gemmes. Af andres vaske bruges kun maskinens status og
 tid, og at vasken ikke er din. Spørg gerne vaskeriets ejer, før du slår det til.
