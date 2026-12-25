@@ -20,10 +20,12 @@ from .api import (
     MieleLogicClient,
     MieleLogicConnectionError,
     MieleLogicError,
+    MieleLogicNotFoundError,
     MieleLogicRateLimitError,
 )
 from .const import (
     CONF_CLOSES,
+    CONF_ID_PREFIX,
     CONF_LAUNDRY,
     CONF_LOCAL_PAGE,
     CONF_NEXT_MIN_MINUTES,
@@ -50,6 +52,7 @@ from .const import (
     FAST_INTERVAL,
     LOCAL_PAGE_BACKOFF,
     LOCAL_PAGE_INTERVAL,
+    LOCAL_PAGE_MISSING_BACKOFF,
     LOCAL_PAGE_PAYMENT_AGE,
     LOCAL_PAGE_START_SLACK,
     MAX_ERROR_BACKOFF,
@@ -68,6 +71,7 @@ from .const import (
 from .local_page import (
     LocalPageClient,
     LocalPageError,
+    LocalPageMissing,
     LocalRuns,
     LocalStatus,
     local_cookie_jar,
@@ -144,6 +148,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         )
         self.client = client
         self.laundry = int(entry.data[CONF_LAUNDRY])
+        # What entities and devices are identified by.
+        self.id_prefix: str = entry.data.get(CONF_ID_PREFIX, str(self.laundry))
         self.tracker = OwnershipTracker()
         self.notifier = Notifier(hass, self)
         self._data = MieleLogicData()
@@ -202,6 +208,14 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         return now.time() >= opens or now.time() < closes
 
     # ----------------------------------------------------------- machines
+
+    def unique_key(self, machine_key: str) -> str:
+        """A machine's key as entities and devices are identified by it."""
+        return f"{self.id_prefix}_{machine_key.removeprefix(f'{self.laundry}_')}"
+
+    @property
+    def local_page(self) -> LocalPageClient | None:
+        return self._local
 
     def machine(self, key: str) -> Machine | None:
         """A machine from the API, or else from the status page."""
@@ -511,7 +525,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         try:
             status = await self._local.async_get_status()
         except Exception as err:  # noqa: BLE001 - an odd page must not stop the rest
-            self._local_next = now + LOCAL_PAGE_BACKOFF
+            missing = isinstance(err, LocalPageMissing)
+            self._local_next = now + (LOCAL_PAGE_MISSING_BACKOFF if missing else LOCAL_PAGE_BACKOFF)
             # Other errors may quote the address, which holds a session code.
             text = str(err) if isinstance(err, LocalPageError) else type(err).__name__
             if self.local_error is None:
@@ -610,8 +625,13 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
 
     async def _async_refresh_planning(self, now: dt.datetime, tz: dt.tzinfo) -> None:
         data = self._data
-        timetable = await self.client.async_get_timetable(self.laundry)
-        reservations = await self.client.async_get_reservations(self.laundry)
+        try:
+            timetable = await self.client.async_get_timetable(self.laundry)
+            reservations = await self.client.async_get_reservations(self.laundry)
+        except MieleLogicNotFoundError:
+            if data.timetable:
+                raise
+            timetable, reservations = {}, {}
         self._last_planning = now
         self._planning_dirty = False
         data.planning_updated = now
@@ -621,6 +641,9 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             data.reservations = parse_reservations(reservations, tz)
             data.max_reservations = reservations.get("MaxUserReservations")
         if timetable.get("MachineTimeTables") and reservations.get("ResultOK", True):
+            self._planning_ok_at = now
+        elif not data.timetable and self._fresh(self._states_ok_at, now):
+            # Machine states, but never a timetable: a laundry without booking.
             self._planning_ok_at = now
 
         next_min = self._option(CONF_NEXT_MIN_MINUTES, DEFAULT_NEXT_MIN_MINUTES)

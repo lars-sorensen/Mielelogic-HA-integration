@@ -14,7 +14,7 @@ from custom_components.mielelogic.logic import (
 )
 
 TZ = ZoneInfo("Europe/Copenhagen")
-LAUNDRY = 3444
+LAUNDRY = 1234
 
 
 def at(h, m=0, day=20):
@@ -84,7 +84,7 @@ def test_merge_keeps_machines_missing_from_a_delta():
 def test_payments_use_local_time():
     payments = parse_payments(
         {"Transactions": [
-            {"SerialNumber": "3444", "MachineNumber": 4, "TransactionTime": "2026-07-01T17:12:30"},
+            {"SerialNumber": "1234", "MachineNumber": 4, "TransactionTime": "2026-07-01T17:12:30"},
             None,
             {"MachineNumber": 1, "TransactionTime": "garbage"},
         ]},

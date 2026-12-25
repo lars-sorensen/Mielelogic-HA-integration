@@ -114,6 +114,12 @@ def machine_status(color: int | None, text1: str, text2: str) -> str:
     return STATUS_UNKNOWN
 
 
+def kind_from_name(name: str) -> str:
+    if re.search(r"t(ø|oe)r|dry", name, re.IGNORECASE):
+        return "dryer"
+    return "washer" if re.search(r"vask|wash", name, re.IGNORECASE) else "other"
+
+
 def parse_machine(raw: dict[str, Any], laundry: int) -> Machine | None:
     """Parse one MachineStates entry. Returns None for junk."""
     if not isinstance(raw, dict):
@@ -132,10 +138,8 @@ def parse_machine(raw: dict[str, Any], laundry: int) -> Machine | None:
         reserved_until = f"{int(m.group(1)):02d}:{m.group(2)}"
     name = str(raw.get("UnitName") or f"Maskine {number}").strip()
     kind = _SYMBOL_KIND.get(symbol, "other") if symbol is not None else "other"
-    if kind == "other" and re.search(r"t(ø|oe)r|dry", name, re.IGNORECASE):
-        kind = "dryer"
-    elif kind == "other" and re.search(r"vask|wash", name, re.IGNORECASE):
-        kind = "washer"
+    if kind == "other":
+        kind = kind_from_name(name)
     return Machine(
         laundry=_to_int(raw.get("LaundryNumber")) or laundry,
         number=number,

@@ -18,10 +18,10 @@ class MieleLogicEntity(CoordinatorEntity[MieleLogicCoordinator]):
     def __init__(self, coordinator: MieleLogicCoordinator, key: str) -> None:
         super().__init__(coordinator)
         laundry = coordinator.laundry
-        self._attr_unique_id = f"{laundry}_{key}"
+        self._attr_unique_id = f"{coordinator.id_prefix}_{key}"
         self._attr_translation_key = key
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, str(laundry))},
+            identifiers={(DOMAIN, coordinator.id_prefix)},
             name=coordinator.config_entry.data.get(CONF_LAUNDRY_NAME) or f"Vaskeri {laundry}",
             manufacturer="Miele",
             model="MieleLogic vaskeri",
@@ -56,14 +56,15 @@ class MieleLogicMachineEntity(CoordinatorEntity[MieleLogicCoordinator]):
         super().__init__(coordinator)
         self.machine_key = machine_key
         machine = coordinator.machine(machine_key)
-        self._attr_unique_id = f"{machine_key}_{key}"
+        unique_key = coordinator.unique_key(machine_key)
+        self._attr_unique_id = f"{unique_key}_{key}"
         self._attr_translation_key = key
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, machine_key)},
+            identifiers={(DOMAIN, unique_key)},
             name=f"{machine.name} {machine.number}",
             manufacturer="Miele",
             model={"washer": "Vaskemaskine", "dryer": "Tørretumbler"}.get(machine.kind, "Maskine"),
-            via_device=(DOMAIN, str(coordinator.laundry)),
+            via_device=(DOMAIN, coordinator.id_prefix),
         )
 
     @property

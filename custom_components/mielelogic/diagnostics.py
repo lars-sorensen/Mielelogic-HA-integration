@@ -33,6 +33,10 @@ async def async_get_config_entry_diagnostics(
         "status_page": {
             "read_at": str(coordinator.local_ok_at),
             "error": coordinator.local_error,
+            "headings": coordinator.local_page.labels if coordinator.local_page else [],
+            "unknown_models": (
+                coordinator.local_page.unknown_models if coordinator.local_page else []
+            ),
             "payments": [
                 {"machine": p.machine, "time": p.time.isoformat()} for p in coordinator.payments
             ],

@@ -7,6 +7,8 @@ DOMAIN = "mielelogic"
 CONF_SCOPE = "scope"
 CONF_LAUNDRY = "laundry"
 CONF_LAUNDRY_NAME = "laundry_name"
+# Set on a further account at a laundry that is already set up.
+CONF_ID_PREFIX = "id_prefix"
 
 CONF_SCAN_MINUTES = "scan_minutes"
 CONF_NOTIFY_MIN_MINUTES = "notify_min_minutes"
@@ -49,6 +51,7 @@ NIGHT_HOURS = range(6)
 # is open, and every minute while you wash. Leave it alone when it fails.
 LOCAL_PAGE_INTERVAL = timedelta(minutes=5)
 LOCAL_PAGE_BACKOFF = timedelta(minutes=10)
+LOCAL_PAGE_MISSING_BACKOFF = timedelta(hours=6)
 # You wash after a payment of yours this recent,
 # until the wash is seen to be over. It gets a few minutes to show up first.
 LOCAL_PAGE_PAYMENT_AGE = timedelta(minutes=90)

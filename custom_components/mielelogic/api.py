@@ -48,6 +48,10 @@ class MieleLogicConnectionError(MieleLogicError):
     """Network problem, timeout or unexpected response."""
 
 
+class MieleLogicNotFoundError(MieleLogicConnectionError):
+    """This laundry has no such thing, for one no timetable."""
+
+
 class MieleLogicRateLimitError(MieleLogicConnectionError):
     """MieleLogic asked us to slow down."""
 
@@ -206,6 +210,8 @@ class MieleLogicClient:
                         raise MieleLogicRateLimitError(
                             f"{path} rate limited", _retry_after(resp)
                         )
+                    if resp.status == 404:
+                        raise MieleLogicNotFoundError(f"{path} returned 404")
                     if resp.status >= 400:
                         raise MieleLogicConnectionError(
                             f"{path} returned {resp.status}"
