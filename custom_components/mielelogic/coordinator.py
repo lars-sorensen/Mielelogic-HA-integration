@@ -7,7 +7,6 @@ import logging
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -54,7 +53,7 @@ from .const import (
     WATCHDOG_MAX_DURATION,
     WATCHDOG_NIGHT_INTERVAL,
 )
-from .local_page import LocalPageClient, LocalPageError, LocalRuns
+from .local_page import LocalPageClient, LocalPageError, LocalRuns, local_cookie_jar
 from .logic import (
     STATUS_IDLE,
     STATUS_RUNNING,
@@ -127,7 +126,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self._local: LocalPageClient | None = None
         if entry.options.get(CONF_LOCAL_PAGE):
             self._local = LocalPageClient(
-                async_create_clientsession(hass, cookie_jar=aiohttp.CookieJar()),
+                async_create_clientsession(hass, cookie_jar=local_cookie_jar()),
                 client,
                 self.laundry,
             )

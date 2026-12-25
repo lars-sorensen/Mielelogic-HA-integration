@@ -1,18 +1,21 @@
 """The laundry's own status page: parsing, signing in and the finish time."""
 
 import datetime as dt
+from http.cookies import SimpleCookie
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from yarl import URL
 
 from custom_components.mielelogic.const import CONF_LOCAL_PAGE, EVENT_LAUNDRY_FINISHED
 from custom_components.mielelogic.local_page import (
     LocalRun,
     LocalRuns,
     LocalStatus,
+    local_cookie_jar,
     parse_status,
     status_links,
 )
@@ -69,6 +72,13 @@ def test_parse_keeps_only_own_runs() -> None:
 
 def test_parse_page_without_table() -> None:
     assert parse_status("<html><body>Log ind</body></html>", LAUNDRY, [CARD]) is None
+
+
+async def test_cookies_are_sent_back_unquoted() -> None:
+    jar = local_cookie_jar()
+    jar.update_cookies(SimpleCookie("session=QUJD=="), URL(HOST))
+    header = jar.filter_cookies(URL(PAGE)).output(header="", sep=";").strip()
+    assert header == "session=QUJD=="
 
 
 def test_only_status_links_are_followed() -> None:
@@ -185,7 +195,7 @@ async def test_page_failure_keeps_api_data_and_hides_link(
     await hass.async_block_till_done()
     await tick(hass, freezer, 5)
     assert hass.states.get("sensor.stor_vask_5_status").state == "reserved"
-    assert e.runtime_data.local_error == "the page returned 500"
+    assert e.runtime_data.local_error == "sign-in returned 500"
     assert len(page_calls(aioclient_mock)) == 1  # backs off
     assert "status page" in caplog.text
     ours = [r.getMessage() for r in caplog.records if "mielelogic" in r.name]

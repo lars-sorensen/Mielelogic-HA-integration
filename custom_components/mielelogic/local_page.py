@@ -152,6 +152,15 @@ def status_links(html: str, base: str) -> list[str]:
     return found
 
 
+def local_cookie_jar() -> aiohttp.CookieJar:
+    """A jar that sends cookies back exactly as they came, like a browser.
+
+    aiohttp otherwise puts quotes around values with "=" in them, and the
+    laundry's small web server then may not recognise its own session.
+    """
+    return aiohttp.CookieJar(quote_cookie=False)
+
+
 class LocalPageClient:
     """Signs in with the account's own link and re-reads the status page.
 
@@ -170,7 +179,7 @@ class LocalPageClient:
     async def async_get_status(self) -> LocalStatus:
         """Read the page, signing in again when the old session has ended."""
         if self._page is not None:
-            html, _ = await self._get(self._page)
+            html, _ = await self._get(self._page, "status page")
             status = parse_status(html, self._laundry, self._cards)
             if status is not None:
                 return status
@@ -190,11 +199,11 @@ class LocalPageClient:
         link = self._sign_in_link(details)
         if link is None:
             raise LocalPageError("the account has no link to the laundry's page")
-        html, url = await self._get(link)
+        html, url = await self._get(link, "sign-in")
         status = parse_status(html, self._laundry, self._cards)
         if status is None:
             for candidate in status_links(html, url)[:2]:
-                html, url = await self._get(candidate)
+                html, url = await self._get(candidate, "status page")
                 status = parse_status(html, self._laundry, self._cards)
                 if status is not None:
                     break
@@ -212,17 +221,18 @@ class LocalPageClient:
                     return link
         return None
 
-    async def _get(self, url: str) -> tuple[str, str]:
+    async def _get(self, url: str, step: str) -> tuple[str, str]:
         try:
             async with self._session.get(
                 url, timeout=aiohttp.ClientTimeout(total=LOCAL_TIMEOUT)
             ) as resp:
                 if resp.status != 200:
-                    raise LocalPageError(f"the page returned {resp.status}")
+                    moved = " after a redirect" if resp.url.path != urlsplit(url).path else ""
+                    raise LocalPageError(f"{step} returned {resp.status}{moved}")
                 return await resp.text(encoding="iso-8859-1"), str(resp.url)
         except (TimeoutError, aiohttp.ClientError) as err:
             # aiohttp puts the address in its messages; keep only the type.
-            raise LocalPageError(type(err).__name__) from None
+            raise LocalPageError(f"{step}: {type(err).__name__}") from None
 
 
 class LocalRuns:
