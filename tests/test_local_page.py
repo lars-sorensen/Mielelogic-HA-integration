@@ -501,8 +501,15 @@ async def test_machines_only_the_page_knows(
     assert hass.states.get("sensor.maskine_8_status") is None
     assert hass.states.get("binary_sensor.vaskeriet_my_laundry_running").state == "off"
 
+    booked = page(row(6, "Storvask", "PWM 908", "Standby", "Reserveret indtil i morgen kl.  9:00"))
+    aioclient_mock.clear_requests()
+    mock_laundry(aioclient_mock, booked, booked=False)
     before = len(page_calls(aioclient_mock))
     await tick(hass, freezer, 30)
+    six = hass.states.get("sensor.stor_vask_6_status")
+    assert (six.state, six.attributes["reserved_until"]) == ("reserved", "09:00")
+    assert six.attributes["text"] == "Reserved until tomorrow 09:00"
+    assert hass.states.get("sensor.stor_vask_6_finishes").state == "unknown"
     assert 4 <= len([c for c in page_calls(aioclient_mock)[before:] if "/fwd/" in str(c[1])]) <= 7
 
     aioclient_mock.clear_requests()
@@ -514,9 +521,13 @@ async def test_machines_only_the_page_knows(
 def test_parse_every_machine() -> None:
     html = page(
         row(4, "Storvask", "PWM 907", "Standby", "Reserveret indtil i morgen kl.  9:00"),
+        row(5, "Storvask", "PWM 907", "Standby", "Ledig indtil kl. 17:00"),
         row(6, "Storvask", "PWM 908", "Optaget,K", left(7, "555")),
+        row(7, "", "PDR 514", "Fejl", ""),
     )
     status = parse_status(html, LAUNDRY, [CARD])
-    assert (status.machines[4].status, status.machines[4].reserved_until) == ("reserved", "09:00")
+    assert (status.machines[4].status, status.machines[4].until) == ("reserved", "tomorrow 09:00")
+    assert (status.machines[5].status, status.machines[5].until) == ("idle", "17:00")
+    assert (status.machines[7].status, status.machines[7].until) == ("unknown", None)
     assert (status.machines[6].status, status.machines[6].remaining) == ("running", 7)
     assert not status.mine and "555" not in repr(status)

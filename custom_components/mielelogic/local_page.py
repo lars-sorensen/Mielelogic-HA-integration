@@ -40,6 +40,7 @@ _CARD_RE = re.compile(r"-\s*(\d+)")
 _BUSY_RE = re.compile(r"\b(?:optaget|busy|in use)\b", re.IGNORECASE)
 _RESERVED_RE = re.compile(r"reserv", re.IGNORECASE)
 _FREE_RE = re.compile(r"\b(?:standby|ledig|idle|available|free)\b", re.IGNORECASE)
+_TOMORROW_RE = re.compile(r"i morgen|tomorrow", re.IGNORECASE)
 _CLOCK_RE = re.compile(r"(\d{1,2})[:.](\d{2})")
 
 
@@ -70,7 +71,8 @@ class PageMachine:
     kind: str
     status: str
     remaining: int | None = None
-    reserved_until: str | None = None
+    # When this state ends, written like the API does: "17:00", "tomorrow 09:00".
+    until: str | None = None
 
 
 @dataclass(frozen=True)
@@ -187,14 +189,20 @@ def _page_machine(
         return PageMachine(number, name, kind, STATUS_RUNNING, int(remaining.group(1)))
     if _BUSY_RE.search(status):
         return PageMachine(number, name, kind, STATUS_BUSY)
-    if _RESERVED_RE.search(title) or _RESERVED_RE.search(status):
-        until = _CLOCK_RE.search(title)
-        return PageMachine(
-            number, name, kind, STATUS_RESERVED,
-            reserved_until=f"{int(until.group(1)):02d}:{until.group(2)}" if until else None,
-        )
-    free = _FREE_RE.search(title) or _FREE_RE.search(status)
-    return PageMachine(number, name, kind, STATUS_IDLE if free else STATUS_UNKNOWN)
+    clock = _CLOCK_RE.search(title)
+    until = f"{int(clock.group(1)):02d}:{clock.group(2)}" if clock else None
+    if until and _TOMORROW_RE.search(title):
+        until = f"tomorrow {until}"
+    # "Standby" goes with both free and reserved machines, so the title comes first.
+    if _FREE_RE.search(title):
+        state = STATUS_IDLE
+    elif _RESERVED_RE.search(title) or _RESERVED_RE.search(status):
+        state = STATUS_RESERVED
+    elif _FREE_RE.search(status):
+        state, until = STATUS_IDLE, None
+    else:
+        state, until = STATUS_UNKNOWN, None
+    return PageMachine(number, name, kind, state, until=until)
 
 
 def status_links(html: str, base: str) -> list[str]:

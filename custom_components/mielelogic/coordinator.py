@@ -72,6 +72,7 @@ from .local_page import (
 from .logic import (
     FINISH_JITTER,
     STATUS_IDLE,
+    STATUS_RESERVED,
     STATUS_RUNNING,
     Machine,
     OwnershipTracker,
@@ -515,6 +516,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
     def _update_page_machines(self, status: LocalStatus, now: dt.datetime) -> None:
         """Keep the machines the API leaves out as the page shows them."""
         data = self._data
+        if not self._api_machines:
+            return  # the API hasn't said yet which ones it has
         spelling = self._spelling(self._api_machines)
         machines: dict[str, Machine] = {}
         finish: dict[str, dt.datetime] = {}
@@ -522,11 +525,18 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             key = f"{self.laundry}_{number}"
             if key in self._api_machines:
                 continue
+            label = {STATUS_IDLE: "Idle", STATUS_RESERVED: "Reserved"}.get(seen.status, "")
             machines[key] = Machine(
                 laundry=self.laundry, number=number,
                 name=spelling.get("".join(seen.name.split()).casefold(), seen.name),
                 kind=seen.kind, status=seen.status, remaining=seen.remaining,
-                reserved_until=seen.reserved_until, text1="", text2="", color=None, symbol=None,
+                reserved_until=(
+                    seen.until.split()[-1]
+                    if seen.until and seen.status == STATUS_RESERVED
+                    else None
+                ),
+                text1=f"{label} until" if label and seen.until else label,
+                text2=seen.until or "", color=None, symbol=None,
             )
             if seen.remaining is not None:
                 end = (now + dt.timedelta(minutes=seen.remaining)).replace(second=0, microsecond=0)
