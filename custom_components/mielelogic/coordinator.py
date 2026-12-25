@@ -488,6 +488,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         )
         if not just_paid and self._local_next is not None and now < self._local_next:
             return
+        if now.hour in NIGHT_HOURS and not (self.local_runs or self._paid_wash_pending(now)):
+            return  # nobody needs to see the other machines at night
         self._local_paid = paid
         try:
             status = await self._local.async_get_status()
