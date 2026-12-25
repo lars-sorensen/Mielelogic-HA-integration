@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import math
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -18,6 +19,7 @@ from homeassistant.util import slugify
 from .api import (
     MieleLogicAuthError,
     MieleLogicClient,
+    MieleLogicConnectionError,
     MieleLogicError,
     MieleLogicRateLimitError,
 )
@@ -35,17 +37,22 @@ from .const import (
     DOMAIN,
     EVENT_FREE_WINDOW,
     EVENT_LAUNDRY_FINISHED,
+    EVENT_LAUNDRY_SOON,
     EVENT_WATCHDOG_EXPIRED,
     EVENT_WATCHDOG_FOUND,
     FAST_INTERVAL,
     LOCAL_PAGE_BACKOFF,
     LOCAL_PAGE_INTERVAL,
+    LOCAL_PAGE_PAYMENT_AGE,
+    LOCAL_PAGE_START_SLACK,
     MAX_ERROR_BACKOFF,
     NIGHT_HOURS,
     NIGHT_INTERVAL,
     PAYMENT_LOOKBACK,
+    PAYMENT_REFRESH,
     PLANNING_REFRESH,
     RATE_LIMIT_BACKOFF,
+    SOON_MINUTES,
     SOON_RESERVATION,
     STALE_AFTER,
     WATCHDOG_HORIZON,
@@ -59,6 +66,7 @@ from .logic import (
     STATUS_RUNNING,
     Machine,
     OwnershipTracker,
+    Payment,
     Reservation,
     Window,
     free_windows,
@@ -132,6 +140,12 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             )
         self.local_runs = LocalRuns()
         self._local_next: dt.datetime | None = None
+        # Fewest minutes left announced so far for each of your running machines.
+        self._announced: dict[str, int] = {}
+        self.payments: list[Payment] = []
+        self._payments_at: dt.datetime | None = None
+        # Washes paid up to this moment are known to be over.
+        self._payments_done: dt.datetime | None = None
         self.local_ok_at: dt.datetime | None = None
         self.local_error: str | None = None
         self._last_planning: dt.datetime | None = None
@@ -272,6 +286,14 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             if fresh:
                 data.states_updated = now
             self._api_machines = machines
+            if self._local is not None and (
+                self._payments_at is None or now - self._payments_at >= PAYMENT_REFRESH
+            ):
+                try:
+                    await self._async_refresh_payments(now, tz)
+                except MieleLogicConnectionError as err:
+                    # Only needed for the status page; keep the rest going.
+                    _LOGGER.debug("Could not read payments: %s", err)
             await self._async_update_local(now)
             tracked, local_mine = self._with_local_runs(machines, now)
             data.machines = {k: tracked[k] for k in machines}
@@ -285,12 +307,10 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
                 for k, m in tracked.items()
                 if m.active and k not in local_mine and not self.tracker.is_mine(k)
             ]
-            payments = []
-            if unknown_runs:
-                tx = await self.client.async_get_transactions(now - PAYMENT_LOOKBACK, now)
-                payments = parse_payments(tx, tz)
+            if unknown_runs and self._payments_at != now:
+                await self._async_refresh_payments(now, tz)
 
-            finished = self.tracker.update(tracked, payments, now, local_mine)
+            finished = self.tracker.update(tracked, self.payments, now, local_mine)
 
             if (
                 self._planning_dirty
@@ -321,6 +341,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         data.finish = {
             k: t for k in data.mine if (t := self.tracker.finish_time(k)) is not None
         }
+        self._fire_soon(tracked, now)
         for key in finished:
             machine = tracked[key]
             self.hass.bus.async_fire(
@@ -335,17 +356,53 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self.update_interval = self._next_interval(now)
         return data
 
+    def _fire_soon(self, machines: dict[str, Machine], now: dt.datetime) -> None:
+        """Announce every whole minute left once per run, also ones a poll skipped."""
+        finish = self._data.finish
+        self._announced = {k: v for k, v in self._announced.items() if k in finish}
+        for key, when in finish.items():
+            left = max(1, math.ceil((when - now).total_seconds() / 60))
+            before = self._announced.get(key, SOON_MINUTES + 1)
+            for minutes in range(before - 1, left - 1, -1):
+                self.hass.bus.async_fire(
+                    EVENT_LAUNDRY_SOON,
+                    {
+                        "machine": machines[key].number,
+                        "machine_name": machines[key].name,
+                        "laundry": self.laundry,
+                        "minutes_left": minutes,
+                        "finish": when.isoformat(),
+                    },
+                )
+            self._announced[key] = min(before, left)
+
     # -------------------------------------------------------- status page
 
     def _in_reservation(self, now: dt.datetime) -> bool:
         return any(r.start <= now < r.end for r in self._data.reservations)
+
+    async def _async_refresh_payments(self, now: dt.datetime, tz: dt.tzinfo) -> None:
+        tx = await self.client.async_get_transactions(now - PAYMENT_LOOKBACK, now)
+        self.payments = parse_payments(tx, tz)
+        self._payments_at = now
+
+    def _paid_wash_pending(self, now: dt.datetime) -> bool:
+        """You paid recently and that wash is not known to be over."""
+        return any(
+            now - p.time <= LOCAL_PAGE_PAYMENT_AGE
+            and (self._payments_done is None or p.time > self._payments_done)
+            for p in self.payments
+            if p.laundry in (None, self.laundry)
+        )
 
     async def _async_update_local(self, now: dt.datetime) -> None:
         """Read the laundry's own page, only while you may be washing.
 
         A failure here never fails the update: the API data still stands.
         """
-        if self._local is None or not (self._in_reservation(now) or self.local_runs):
+        if self._local is None or not (
+            self._in_reservation(now) or self.local_runs or self._paid_wash_pending(now)
+        ):
             return
         if self._local_next is not None and now < self._local_next:
             return
@@ -362,6 +419,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self.local_error = None
         self.local_ok_at = now
         self.local_runs.update(status, now)
+        if not self.local_runs:
+            self._payments_done = now - LOCAL_PAGE_START_SLACK
 
     def _with_local_runs(
         self, machines: dict[str, Machine], now: dt.datetime

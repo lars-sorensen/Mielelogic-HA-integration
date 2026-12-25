@@ -2,18 +2,10 @@ blueprint:
   name: MieleLogic – min vask er snart færdig / færdig
   description: >
     Besked X minutter før din egen vask eller tørring er færdig, og når den
-    er færdig. Bygger på sensoren "Min vask færdig" og hændelsen
-    mielelogic_laundry_finished, så den virker uanset hvor mange maskiner du har.
+    er færdig. Hver maskine har én besked: "Færdig" erstatter "Snart færdig".
+    Bygger på hændelserne mielelogic_laundry_soon og mielelogic_laundry_finished.
   domain: automation
   input:
-    finish_sensor:
-      name: 'Sensoren "Min vask færdig"'
-      selector:
-        entity:
-          filter:
-            integration: mielelogic
-            domain: sensor
-            device_class: timestamp
     notify_device:
       name: Telefoner
       description: Beskeden sendes til alle de valgte telefoner.
@@ -36,10 +28,6 @@ blueprint:
       selector:
         text:
 mode: queued
-# Triggers cannot see "variables", only "trigger_variables".
-trigger_variables:
-  minutes_before: !input minutes_before
-  finish_sensor: !input finish_sensor
 variables:
   notify_device: !input notify_device
   device_targets: >
@@ -50,13 +38,14 @@ variables:
     {{ ns.t }}
   targets: "{{ device_targets }}"
   open_path: !input open_path
+  # The same tag makes the phone replace the machine's earlier message.
+  tag: "mielelogic_vask_{{ trigger.event.data.laundry }}_{{ trigger.event.data.machine }}"
 trigger:
-  - trigger: template
+  - trigger: event
     id: soon
-    value_template: >
-      {% set f = states(finish_sensor) %}
-      {{ f not in ['unknown', 'unavailable', 'none', ''] and
-         as_timestamp(f, 0) - as_timestamp(now()) <= minutes_before * 60 }}
+    event_type: mielelogic_laundry_soon
+    event_data:
+      minutes_left: !input minutes_before
   - trigger: event
     id: done
     event_type: mielelogic_laundry_finished
@@ -72,8 +61,10 @@ action:
                   data:
                     title: "🧺 Snart færdig"
                     message: >
-                      Vasken er færdig ca. kl. {{ as_timestamp(states(finish_sensor)) | timestamp_custom('%H:%M') }}.
+                      {{ trigger.event.data.machine_name }} {{ trigger.event.data.machine }} er færdig
+                      ca. kl. {{ as_timestamp(trigger.event.data.finish) | timestamp_custom('%H:%M') }}.
                     data:
+                      tag: "{{ tag }}"
                       url: "{{ open_path }}"
                       clickAction: "{{ open_path }}"
       - conditions: "{{ trigger.id == 'done' }}"
@@ -87,5 +78,6 @@ action:
                     title: "✅ Færdig"
                     message: "{{ trigger.event.data.machine_name }} {{ trigger.event.data.machine }} er færdig."
                     data:
+                      tag: "{{ tag }}"
                       url: "{{ open_path }}"
                       clickAction: "{{ open_path }}"

@@ -10,7 +10,11 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
-from custom_components.mielelogic.const import CONF_LOCAL_PAGE, EVENT_LAUNDRY_FINISHED
+from custom_components.mielelogic.const import (
+    CONF_LOCAL_PAGE,
+    EVENT_LAUNDRY_FINISHED,
+    EVENT_LAUNDRY_SOON,
+)
 from custom_components.mielelogic.local_page import (
     LocalRun,
     LocalRuns,
@@ -110,14 +114,15 @@ def local_entry() -> MockConfigEntry:
     )
 
 
-def mock_laundry(aioclient_mock, html, landing=None, **kwargs):
+def mock_laundry(aioclient_mock, html, landing=None, booked=True, transactions=None, **kwargs):
     reserved = machine(5, 2, "Reserved until", "19:00", name="Stor vask")
     mock_all(
         aioclient_mock,
         [machine(4, 2, "Reserved until", "19:00", name="Stor vask"), reserved],
         tt((4, []), (5, [])),
         reservations=[{"MachineNumber": 4, "Start": "2026-12-25T12:00:00",
-                       "End": "2026-12-25T14:00:00"}],
+                       "End": "2026-12-25T14:00:00"}] if booked else [],
+        transactions=transactions,
     )
     aioclient_mock.get(DETAILS, json={
         "ResultOK": True, "Cards": [{"CardContent": CARD}],
@@ -153,6 +158,10 @@ async def test_finish_time_during_reservation(
     mock_laundry(aioclient_mock, both)
     finished = []
     hass.bus.async_listen(EVENT_LAUNDRY_FINISHED, lambda ev: finished.append(ev.data["machine"]))
+    soon = []
+    hass.bus.async_listen(
+        EVENT_LAUNDRY_SOON, lambda ev: soon.append((ev.data["machine"], ev.data["minutes_left"]))
+    )
     e = local_entry()
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
@@ -181,6 +190,9 @@ async def test_finish_time_during_reservation(
     mock_laundry(aioclient_mock, page(row(6, "Storvask", "PWM 908", "Standby", "Ledig ")))
     await tick(hass, freezer, 2)
     assert finished == [5, 6]
+    # Every minute once, although the page was read every second minute.
+    assert len(soon) == len(set(soon))
+    assert {(6, m) for m in range(5, 31)} <= set(soon)
     assert hass.states.get("sensor.vaskeriet_my_laundry_finishes").state == "unknown"
 
 
@@ -206,7 +218,7 @@ async def test_page_is_left_alone(
     hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """Never read without the option, nor outside your own reservation."""
+    """Never read without the option, nor when you are not washing."""
     mock_laundry(aioclient_mock, page())
     e = entry()
     e.add_to_hass(hass)
@@ -218,6 +230,38 @@ async def test_page_is_left_alone(
     await hass.async_block_till_done()
     await tick(hass, freezer, 6)
     assert page_calls(aioclient_mock) == []
+
+
+async def test_wash_without_reservation(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A payment is enough, also on a machine the API leaves out."""
+    paid = [{"SerialNumber": str(LAUNDRY), "MachineNumber": 6,
+             "TransactionTime": "2026-12-25T12:04:00"}]
+    mock_laundry(aioclient_mock, page(), booked=False)
+    finished = []
+    hass.bus.async_listen(EVENT_LAUNDRY_FINISHED, lambda ev: finished.append(ev.data["machine"]))
+    e = local_entry()
+    e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    await tick(hass, freezer, 3)
+    assert page_calls(aioclient_mock) == []
+
+    running = page(row(6, "Storvask", "PWM 908", "Optaget,K", left(30)))
+    mock_laundry(aioclient_mock, running, booked=False, transactions=paid)
+    await tick(hass, freezer, 6)
+    assert hass.states.get("binary_sensor.vaskeriet_my_laundry_running").state == "on"
+    assert hass.states.get("sensor.vaskeriet_my_laundry_finishes").state != "unknown"
+
+    freezer.tick(dt.timedelta(minutes=15))
+    done = page(row(6, "Storvask", "PWM 908", "Standby", "Ledig "))
+    mock_laundry(aioclient_mock, done, booked=False, transactions=paid)
+    await tick(hass, freezer, 3)
+    assert finished == [6]
+    before = len(page_calls(aioclient_mock))
+    await tick(hass, freezer, 12)
+    assert len(page_calls(aioclient_mock)) == before  # the wash is over: leave the page alone
 
 
 async def test_options_flow_saves_switch(

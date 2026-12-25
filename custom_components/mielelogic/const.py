@@ -31,6 +31,11 @@ SOON_RESERVATION = timedelta(minutes=20)
 # leave it alone for a while when it fails.
 LOCAL_PAGE_INTERVAL = timedelta(minutes=2)
 LOCAL_PAGE_BACKOFF = timedelta(minutes=10)
+# Without a reservation the page is read after a payment of yours this recent,
+# until the wash is seen to be over. It gets a few minutes to show up first.
+LOCAL_PAGE_PAYMENT_AGE = timedelta(minutes=90)
+LOCAL_PAGE_START_SLACK = timedelta(minutes=10)
+PAYMENT_REFRESH = timedelta(minutes=4, seconds=30)
 # Timetable and reservations change rarely; fetch them at most this often.
 PLANNING_REFRESH = timedelta(minutes=4, seconds=30)
 # How far back to read your payments when looking for your runs.
@@ -44,6 +49,10 @@ MAX_ERROR_BACKOFF = timedelta(minutes=30)
 STALE_AFTER = timedelta(minutes=15)
 
 EVENT_FREE_WINDOW = f"{DOMAIN}_free_window"
+# One event per machine and whole minute left, from this many minutes on, so an
+# automation can pick its minute with plain event_data.
+EVENT_LAUNDRY_SOON = f"{DOMAIN}_laundry_soon"
+SOON_MINUTES = 30
 EVENT_LAUNDRY_FINISHED = f"{DOMAIN}_laundry_finished"
 EVENT_WATCHDOG_FOUND = f"{DOMAIN}_watchdog_found"
 EVENT_WATCHDOG_EXPIRED = f"{DOMAIN}_watchdog_expired"
