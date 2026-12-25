@@ -487,7 +487,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             and (self._local_paid is None or paid > self._local_paid)
             and self.local_error is None
         )
-        if not just_paid and self._local_next is not None and now < self._local_next:
+        due = self._local_next is None or now >= self._local_next
+        if not (due or just_paid or self._local_outdated(now)):
             return
         if now.hour not in LOCAL_PAGE_HOURS and not (
             self.local_runs or self._paid_wash_pending(now)
@@ -517,6 +518,23 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self._local_next = now + wait - dt.timedelta(seconds=10)
         if not self.local_runs:
             self._payments_done = now - LOCAL_PAGE_START_SLACK
+
+    def _local_outdated(self, now: dt.datetime) -> bool:
+        """The API says a machine is free that the page last had running for you.
+
+        A dryer stops when the clothes are dry, often long before its time is up.
+        """
+        return (
+            self._states_ok_at == now
+            and self.local_error is None
+            and self.local_ok_at is not None
+            and now - self.local_ok_at >= LOCAL_PAGE_MIN_INTERVAL
+            and any(
+                (m := self._api_machines.get(f"{self.laundry}_{run.number}")) is not None
+                and m.status == STATUS_IDLE
+                for run in self.local_runs.current(now)
+            )
+        )
 
     def _update_page_machines(self, status: LocalStatus, now: dt.datetime) -> None:
         """Keep the machines the API leaves out as the page shows them."""
@@ -582,7 +600,11 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             self._run_names[key] = (run.name, run.kind) if is_dryer else (known.name, known.kind)
             mine.add(key)
             if key not in old and known.status == STATUS_RUNNING and known.remaining is not None:
-                continue  # the API shows the time left itself, from right now
+                # The API shows the time left itself, from right now.
+                self.local_runs.set_remaining(run.number, known.remaining, now)
+                continue
+            if key not in old and known.status == STATUS_IDLE and run.remaining == 0:
+                continue  # its time was up, and the API agrees
             tracked[key] = replace(known, status=STATUS_RUNNING, remaining=run.remaining)
         return tracked, mine
 

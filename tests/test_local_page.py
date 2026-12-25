@@ -136,11 +136,13 @@ def local_entry() -> MockConfigEntry:
     )
 
 
-def mock_laundry(aioclient_mock, html, landing=None, booked=True, transactions=None, **kwargs):
+def mock_laundry(
+    aioclient_mock, html, landing=None, booked=True, transactions=None, states=None, **kwargs
+):
     reserved = machine(5, 2, "Reserved until", "19:00", name="Stor vask")
     mock_all(
         aioclient_mock,
-        [machine(4, 2, "Reserved until", "19:00", name="Stor vask"), reserved],
+        states or [machine(4, 2, "Reserved until", "19:00", name="Stor vask"), reserved],
         tt((4, []), (5, [])),
         reservations=[{"MachineNumber": 4, "Start": "2026-12-25T12:00:00",
                        "End": "2026-12-25T14:00:00"}] if booked else [],
@@ -558,3 +560,35 @@ async def test_page_is_left_alone_when_closed(
     aioclient_mock.mock_calls.clear()
     await tick(hass, freezer, 16)
     assert page_calls(aioclient_mock)
+
+
+async def test_dryer_that_stops_early(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory, events,
+) -> None:
+    """The API's newer time left wins over the page's older one."""
+    paid = [{**PAID[0], "MachineNumber": 3}]
+
+    def show(minutes, api):
+        text = ("Time left", f"{api} min.") if api else ("Idle", "")
+        mock_laundry(
+            aioclient_mock,
+            page(row(3, "", "PDR 514 ROP", *(
+                ("Optaget,K", left(minutes)) if minutes else ("Standby", "Ledig ")
+            ))),
+            booked=False, transactions=paid,
+            states=[machine(3, 2 if api else 1, *text, name="Stor vask")],
+        )
+
+    show(14, 14)
+    await start(hass, local_entry())
+    show(13, 13)
+    await run_until(hass, freezer, "12:02")
+    # Dry: the time left drops at once, and a moment later the dryer stops.
+    show(2, 2)
+    await run_until(hass, freezer, "12:03")
+    show(0, 0)
+    await run_until(hass, freezer, "12:12")
+    assert hass.states.get("sensor.stor_vask_3_status").state == "idle"
+    assert hass.states.get("binary_sensor.vaskeriet_my_laundry_running").state == "off"
+    assert events == [("12:03", "soon", "Tørretumbler 3"), ("12:04", "done", "Tørretumbler 3")]
