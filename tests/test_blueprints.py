@@ -129,7 +129,7 @@ async def test_laundry_done_updates_one_message_per_machine(hass: HomeAssistant)
     )
     await hass.async_block_till_done()
 
-    base = {"machine_name": "Stor vask", "laundry": 3444}
+    base = {"machine_name": "Stor vask", "laundry": 1234}
     for machine in (5, 6):
         for left in (6, 5, 4):
             hass.bus.async_fire(
@@ -142,9 +142,9 @@ async def test_laundry_done_updates_one_message_per_machine(hass: HomeAssistant)
     await hass.async_block_till_done()
 
     assert [(c.data["title"], c.data["data"]["tag"]) for c in calls] == [
-        ("🧺 Snart færdig", "mielelogic_vask_3444_5"),
-        ("🧺 Snart færdig", "mielelogic_vask_3444_6"),
-        ("✅ Færdig", "mielelogic_vask_3444_5"),
+        ("🧺 Snart færdig", "mielelogic_vask_1234_5"),
+        ("🧺 Snart færdig", "mielelogic_vask_1234_6"),
+        ("✅ Færdig", "mielelogic_vask_1234_5"),
     ]
     assert " ".join(calls[0].data["message"].split()) == "Stor vask 5 er færdig ca. kl. 12:59."
 

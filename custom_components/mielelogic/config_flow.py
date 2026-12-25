@@ -26,6 +26,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
     TimeSelector,
 )
+from homeassistant.util.uuid import random_uuid_hex
 
 from .api import MieleLogicAuthError, MieleLogicClient, MieleLogicError
 from .const import (
@@ -33,6 +34,7 @@ from .const import (
     CONF_DONE_MINUTES,
     CONF_DONE_TO,
     CONF_FREE_WINDOW_TO,
+    CONF_ID_PREFIX,
     CONF_LAUNDRY,
     CONF_LAUNDRY_NAME,
     CONF_LOCAL_PAGE,
@@ -165,10 +167,13 @@ class MieleLogicConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(f"{self._input[CONF_USERNAME].lower()}_{laundry}")
         self._abort_if_unique_id_configured()
         name = self._laundries.get(laundry, laundry)
-        return self.async_create_entry(
-            title=f"MieleLogic {name}",
-            data={**self._input, CONF_LAUNDRY: int(laundry), CONF_LAUNDRY_NAME: name},
-        )
+        title = f"MieleLogic {name}"
+        data = {**self._input, CONF_LAUNDRY: int(laundry), CONF_LAUNDRY_NAME: name}
+        if any(e.data.get(CONF_LAUNDRY) == int(laundry) for e in self._async_current_entries()):
+            # Somebody else's account at the same laundry: keep the two apart.
+            data[CONF_ID_PREFIX] = f"{laundry}-{random_uuid_hex()[:8]}"
+            title = f"{title} ({self._input[CONF_USERNAME]})"
+        return self.async_create_entry(title=title, data=data)
 
     async def async_step_reauth(
         self, entry_data: Mapping[str, Any]

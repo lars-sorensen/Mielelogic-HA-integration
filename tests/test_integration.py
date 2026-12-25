@@ -22,7 +22,7 @@ from custom_components.mielelogic.const import (
     EVENT_LAUNDRY_FINISHED,
 )
 
-LAUNDRY = 3444
+LAUNDRY = 1234
 STATES = f"{API_BASE}/Country/DA/Laundry/{LAUNDRY}/laundrystates"
 TIMETABLE = f"{API_BASE}/country/DA/laundry/{LAUNDRY}/timetable"
 RESERVATIONS = f"{API_BASE}/reservations"
@@ -75,9 +75,9 @@ def entry() -> MockConfigEntry:
     return MockConfigEntry(
         domain=DOMAIN,
         version=2,
-        unique_id=f"lars_{LAUNDRY}",
+        unique_id=f"bo_{LAUNDRY}",
         data={
-            CONF_USERNAME: "lars", CONF_PASSWORD: "pw", CONF_SCOPE: "DA",
+            CONF_USERNAME: "bo", CONF_PASSWORD: "pw", CONF_SCOPE: "DA",
             CONF_LAUNDRY: LAUNDRY, CONF_LAUNDRY_NAME: "Vaskeriet",
         },
     )
@@ -93,18 +93,18 @@ async def test_config_flow(hass: HomeAssistant, aioclient_mock: AiohttpClientMoc
     assert result["type"] is FlowResultType.FORM
     with patch("custom_components.mielelogic.async_setup_entry", return_value=True):
         result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_USERNAME: " lars ", CONF_PASSWORD: "pw", CONF_SCOPE: "DA"}
+            result["flow_id"], {CONF_USERNAME: " bo ", CONF_PASSWORD: "pw", CONF_SCOPE: "DA"}
         )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_LAUNDRY] == LAUNDRY
-    assert result["data"][CONF_USERNAME] == "lars"
+    assert result["data"][CONF_USERNAME] == "bo"
 
 
 async def test_config_flow_bad_login(hass: HomeAssistant, aioclient_mock: AiohttpClientMocker) -> None:
     aioclient_mock.post(AUTH_URL, status=400, json={"error": "invalid_grant"})
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     result = await hass.config_entries.flow.async_configure(
-        result["flow_id"], {CONF_USERNAME: "lars", CONF_PASSWORD: "bad", CONF_SCOPE: "DA"}
+        result["flow_id"], {CONF_USERNAME: "bo", CONF_PASSWORD: "bad", CONF_SCOPE: "DA"}
     )
     assert result["errors"] == {"base": "invalid_auth"}
 
@@ -185,7 +185,7 @@ async def test_token_renewed_on_401(hass: HomeAssistant, aioclient_mock: Aiohttp
     from custom_components.mielelogic.api import MieleLogicAuthError, MieleLogicClient
 
     aioclient_mock.post(AUTH_URL, json=TOKEN)
-    client = MieleLogicClient(async_get_clientsession(hass), "lars", "pw")
+    client = MieleLogicClient(async_get_clientsession(hass), "bo", "pw")
     aioclient_mock.get(STATES, status=401)
     with pytest.raises(MieleLogicAuthError):
         await client.async_get_laundry_states(LAUNDRY)
@@ -223,15 +223,15 @@ async def test_watchdog(
     from homeassistant.core import Context
     from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-    lars = await hass.auth.async_create_user("Lars", group_ids=["system-admin"])
-    linnea = await hass.auth.async_create_user("Linnea", group_ids=["system-admin"])
+    bo = await hass.auth.async_create_user("Bo", group_ids=["system-admin"])
+    anna = await hass.auth.async_create_user("Anna", group_ids=["system-admin"])
     MockConfigEntry(
-        domain="mobile_app", data={"user_id": lars.id, "device_name": "Lars - iPhone"}
+        domain="mobile_app", data={"user_id": bo.id, "device_name": "Bo - iPhone"}
     ).add_to_hass(hass)
     MockConfigEntry(
-        domain="mobile_app", data={"user_id": linnea.id, "device_name": "Linnea - iPhone"}
+        domain="mobile_app", data={"user_id": anna.id, "device_name": "Anna - iPhone"}
     ).add_to_hass(hass)
-    for name in ("mobile_app_lars_iphone", "mobile_app_linnea_iphone"):
+    for name in ("mobile_app_bo_iphone", "mobile_app_anna_iphone"):
         hass.services.async_register("notify", name, lambda call: None)
 
     found = []
@@ -240,7 +240,7 @@ async def test_watchdog(
     assert hass.states.get(switch).state == "off"
     await hass.services.async_call(
         "switch", "turn_on", {"entity_id": switch}, blocking=True,
-        context=Context(user_id=lars.id),
+        context=Context(user_id=bo.id),
     )
     await hass.async_block_till_done()
     assert hass.states.get(switch).state == "on"
@@ -258,8 +258,8 @@ async def test_watchdog(
     await hass.async_block_till_done()
     assert len(found) == 1
     assert found[0]["start"] == "2026-12-21T09:00:00+01:00"
-    assert found[0]["user_id"] == lars.id
-    assert found[0]["notify"] == ["mobile_app_lars_iphone"]
+    assert found[0]["user_id"] == bo.id
+    assert found[0]["notify"] == ["mobile_app_bo_iphone"]
     assert hass.states.get(switch).state == "off"
     assert hass.states.get(switch).attributes["found"]["machine"] == 1
 

@@ -86,7 +86,7 @@
               "closes": "Vaskeriet lukker"
             },
             "data_description": {
-              "local_page": "Giver resttid og de maskiner, MieleLogic udelader. Læses cirka hvert 5. minut, og hvert minut, mens du vasker.",
+              "local_page": "Virker kun, hvis vaskeriet har sådan en side. Giver resttid og de maskiner, MieleLogic udelader. Læses cirka hvert 5. minut, og hvert minut, mens du vasker.",
               "closes": "Uden for åbningstiden læses siden kun, hvis du vasker. Samme tid begge steder betyder døgnåbent."
             }
           },

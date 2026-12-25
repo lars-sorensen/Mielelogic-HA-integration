@@ -136,6 +136,19 @@ derfor til tiden, også hvis MieleLogic eller siden er nede imens. Kan siden sle
 ikke læses under en booket vask, kommer der ingen besked; fejlen står på
 *Forbindelse til MieleLogic* som `status_page_error`.
 
+Siden er afprøvet på ét vaskeri. Virker den ikke hos dig, så hent diagnostikken
+(se *Fejlsøgning*), og opret et issue med linjerne `error`, `headings` og
+`unknown_models` under `status_page`. De har kun fejlen, sidens overskrifter og ukendte
+maskinmodeller. Resten af filen viser dine tider, så del ikke hele filen offentligt.
+
+## Forskellige vaskerier
+
+- Vaskerier uden booking får maskinstatus og beskeder om egen vask. Kalender og
+  ledige tider er tomme.
+- Flere i husstanden kan tilføje hver sin konto på samme vaskeri. Services skal så
+  have `config_entry_id`, og blueprintenes Book-knapper virker ikke; brug
+  beskederne under *Konfigurer* i stedet.
+
 ## Blueprints
 
 Integrationen lægger selv sine blueprints i

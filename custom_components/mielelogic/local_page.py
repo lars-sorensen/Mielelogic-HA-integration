@@ -30,18 +30,41 @@ from .logic import (
     STATUS_RESERVED,
     STATUS_RUNNING,
     STATUS_UNKNOWN,
+    kind_from_name,
 )
 
 LOCAL_TIMEOUT = 20
 # The only links that are ever followed: the status page of a unit.
 _STATUS_LINK_RE = re.compile(r"^/fwd/\d{1,3}(?:\.\d{1,3}){3}/?(?:\?CP=1)?$")
-_REMAINING_RE = re.compile(r"(?:Resttid|Time left)\s*:?\s*(\d+)\s*min", re.IGNORECASE)
+_REMAINING_RE = re.compile(
+    r"(?:resttid|time left|remaining(?: time)?|gjenstående(?: tid)?|tid igjen)"
+    r"\s*:?\s*(\d+)\s*min",
+    re.IGNORECASE,
+)
 _CARD_RE = re.compile(r"-\s*(\d+)")
-_BUSY_RE = re.compile(r"\b(?:optaget|busy|in use)\b", re.IGNORECASE)
+_BUSY_RE = re.compile(r"\b(?:optaget|i brug|opptatt|i bruk|busy|in use)\b", re.IGNORECASE)
 _RESERVED_RE = re.compile(r"reserv", re.IGNORECASE)
-_FREE_RE = re.compile(r"\b(?:standby|ledig|idle|available|free)\b", re.IGNORECASE)
+_FREE_RE = re.compile(r"\b(?:standby|ledig|fri|idle|available|free)\b", re.IGNORECASE)
 _TOMORROW_RE = re.compile(r"i morgen|tomorrow", re.IGNORECASE)
 _CLOCK_RE = re.compile(r"(\d{1,2})[:.](\d{2})")
+_LABEL_RE = re.compile(r"[^\W\d_][^\W\d_ .-]*(?:[ .-][^\W\d_]+)*[.]?:")
+
+# The columns we need, by what the page may call them.
+_COLUMNS = {
+    "nr": "number", "no": "number", "number": "number", "nummer": "number",
+    "serienr": "serial", "serienummer": "serial",
+    "serialno": "serial", "serialnr": "serial", "serialnumber": "serial",
+    "status": "status", "state": "status",
+    "gruppe": "group", "group": "group",
+    "tekst": "model", "text": "model",
+    "type": "type",
+}
+# Miele's names for laundry machines: PWM 907, PW 6080, WS 5425; PDR 514, PT 7186, T 5190.
+_WASHER_RE = re.compile(r"(?:PWM|PWT|PW|WS|W)\s*\d", re.IGNORECASE)
+_DRYER_RE = re.compile(r"(?:PDR|PT|T)\s*\d", re.IGNORECASE)
+_TYPE_KIND = {"58": "washer", "59": "dryer"}
+# The laundry's own control computers are in the same table.
+_COMPUTER_RE = re.compile(r"XKM|XCI", re.IGNORECASE)
 
 
 class LocalPageError(Exception):
@@ -50,6 +73,10 @@ class LocalPageError(Exception):
 
 class LocalPageRefused(LocalPageError):
     """The page answered, but not with OK (for one, when the session has ended)."""
+
+
+class LocalPageMissing(LocalPageError):
+    """This laundry has no page we can sign in to."""
 
 
 @dataclass(frozen=True)
@@ -88,6 +115,8 @@ class LocalStatus:
     machines: dict[int, PageMachine] = field(default_factory=dict, compare=False)
     # Runs started with a card that is not on your account.
     others: frozenset[int] = frozenset()
+    # Model names we could not tell the kind of, for the diagnostics.
+    unknown_models: frozenset[str] = field(default=frozenset(), compare=False)
 
 
 class _TableParser(HTMLParser):
@@ -138,6 +167,31 @@ def _parse(html: str) -> _TableParser:
     return parser
 
 
+def _columns(texts: list[str]) -> dict[str, int]:
+    """Which column is which, if this row is the machine table's heading."""
+    found: dict[str, int] = {}
+    for i, text in enumerate(texts):
+        name = _COLUMNS.get(re.sub(r"[\s.:]", "", text).casefold())
+        if name:
+            found.setdefault(name, i)
+    return found if {"number", "serial", "status"} <= found.keys() else {}
+
+
+def page_labels(html: str) -> list[str]:
+    """Headings on a page we could not read. Words only: no numbers, no content."""
+    texts = (text for row in _parse(html).rows for text, _ in row)
+    return list(dict.fromkeys(t for t in texts if len(t) <= 25 and _LABEL_RE.fullmatch(t)))[:40]
+
+
+def machine_kind(model: str, type_code: str, group: str) -> str:
+    """Washer or dryer, from the model, the type code or the group's name."""
+    if _WASHER_RE.match(model):
+        return "washer"
+    if _DRYER_RE.match(model):
+        return "dryer"
+    return _TYPE_KIND.get(type_code) or kind_from_name(group)
+
+
 def parse_status(html: str, laundry: int, cards: Iterable[str]) -> LocalStatus | None:
     """Your runs from the page's machine table; None if there is no such table."""
     own = {str(c).strip() for c in cards if c}
@@ -147,23 +201,35 @@ def parse_status(html: str, laundry: int, cards: Iterable[str]) -> LocalStatus |
     idle: set[int] = set()
     others: set[int] = set()
     machines: dict[int, PageMachine] = {}
+    unknown_models: set[str] = set()
+    here = elsewhere = False
     for row in _parse(html).rows:
         texts = [text for text, _ in row]
-        if {"Nr:", "SerieNr:", "Status:"} <= set(texts):
-            columns = {text: i for i, text in enumerate(texts) if text}
+        if heading := _columns(texts):
+            columns = heading
             continue
-        if columns is None or len(row) <= columns["Status:"]:
+        if columns is None or len(row) <= max(columns.values()):
             continue
-        number, serial = texts[columns["Nr:"]], texts[columns["SerieNr:"]]
-        if not number.isdigit() or serial != str(laundry):
+        number, serial = texts[columns["number"]], texts[columns["serial"]]
+        if not number.isdigit():
             continue
-        status, title = row[columns["Status:"]]
+        if serial != str(laundry):
+            elsewhere = True
+            continue
+        here = True
+        status, title = row[columns["status"]]
         remaining = _REMAINING_RE.search(title)
-        model = texts[columns["Tekst:"]] if "Tekst:" in columns else ""
-        group = texts[columns["Gruppe:"]] if "Gruppe:" in columns else ""
-        kind = {"PWM": "washer", "PDR": "dryer"}.get(model[:3], "other")
+        model, group, type_code = (
+            texts[columns[c]] if c in columns else "" for c in ("model", "group", "type")
+        )
+        if _COMPUTER_RE.match(model):
+            continue
+        kind = machine_kind(model, type_code, group)
+        if kind == "other" and model:
+            unknown_models.add(model)
         name = group or ("Tørretumbler" if kind == "dryer" else "Maskine")
-        if kind != "other":  # the page lists its own control computers too
+        # An unknown thing is a machine if it is in a group or has time left.
+        if kind != "other" or group or remaining is not None:
             machines[int(number)] = _page_machine(
                 int(number), name, kind, status, title, remaining
             )
@@ -184,8 +250,11 @@ def parse_status(html: str, laundry: int, cards: Iterable[str]) -> LocalStatus |
         )
     if not columns:
         return None
+    if elsewhere and not here:
+        raise LocalPageError("the machine table has no machines from this laundry")
     return LocalStatus(
-        mine, frozenset(unclear), frozenset(idle), machines, frozenset(others)
+        mine, frozenset(unclear), frozenset(idle), machines, frozenset(others),
+        frozenset(unknown_models),
     )
 
 
@@ -249,9 +318,18 @@ class LocalPageClient:
         self._laundry = laundry
         self._page: str | None = None
         self._cards: list[str] = []
+        # What an unreadable page has for headings, and models of unknown kind.
+        self.labels: list[str] = []
+        self.unknown_models: list[str] = []
 
     async def async_get_status(self) -> LocalStatus:
         """Read the page, signing in again when the old session has ended."""
+        status = await self._async_read()
+        self.labels = []
+        self.unknown_models = sorted(status.unknown_models)
+        return status
+
+    async def _async_read(self) -> LocalStatus:
         if self._page is not None:
             page, self._page = self._page, None
             try:
@@ -277,7 +355,7 @@ class LocalPageClient:
         ]
         link = self._sign_in_link(details)
         if link is None:
-            raise LocalPageError("the account has no link to the laundry's page")
+            raise LocalPageMissing("the account has no link to the laundry's page")
         html, url = await self._get(link, "sign-in")
         status = parse_status(html, self._laundry, self._cards)
         if status is None:
@@ -287,6 +365,7 @@ class LocalPageClient:
                 if status is not None:
                     break
         if status is None:
+            self.labels = page_labels(html)
             raise LocalPageError("found no machine table after signing in")
         # Without a session code in it, the address can be read again.
         self._page = url if "session=" not in url else None
@@ -308,7 +387,7 @@ class LocalPageClient:
                 if resp.status != 200:
                     moved = " after a redirect" if resp.url.path != urlsplit(url).path else ""
                     raise LocalPageRefused(f"{step} returned {resp.status}{moved}")
-                return await resp.text(encoding="iso-8859-1"), str(resp.url)
+                return await resp.text(encoding=resp.charset or "iso-8859-1"), str(resp.url)
         except (TimeoutError, aiohttp.ClientError) as err:
             # aiohttp puts the address in its messages; keep only the type.
             raise LocalPageError(f"{step}: {type(err).__name__}") from None

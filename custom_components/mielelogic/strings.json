@@ -86,7 +86,7 @@
               "closes": "The laundry closes"
             },
             "data_description": {
-              "local_page": "Gives time left and the machines MieleLogic leaves out. Read about every 5 minutes, and every minute while you wash.",
+              "local_page": "Only works if the laundry has such a page. Gives time left and the machines MieleLogic leaves out. Read about every 5 minutes, and every minute while you wash.",
               "closes": "Outside opening hours the page is only read if you are washing. The same time twice means open around the clock."
             }
           },
