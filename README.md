@@ -102,8 +102,8 @@ MieleLogic viser kun "Reserveret indtil ...", mens en maskine er booket, også
 når den vasker. Computeren i vaskeriet kender stadig resttiden. Under
 *MieleLogic → Konfigurer* kan du slå til, at den læses derfra. Det er slået fra
 som standard. Integrationen bruger kontoens eget login-link, læser kun
-statussiden, højst hvert andet minut og kun under din egen booking (og til din
-vask er færdig). Kun dine egne vaske bruges, og hverken linket eller kortnumre
+statussiden, højst hvert andet minut og kun under din egen booking, eller når du
+lige har betalt for en vask, og til vasken er færdig. Kun dine egne vaske bruges, og hverken linket eller kortnumre
 gemmes. Spørg gerne vaskeriets ejer, før du slår det til.
 
 ## Blueprints

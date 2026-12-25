@@ -31,6 +31,11 @@ SOON_RESERVATION = timedelta(minutes=20)
 # leave it alone for a while when it fails.
 LOCAL_PAGE_INTERVAL = timedelta(minutes=2)
 LOCAL_PAGE_BACKOFF = timedelta(minutes=10)
+# Without a reservation the page is read after a payment of yours this recent,
+# until the wash is seen to be over. It gets a few minutes to show up first.
+LOCAL_PAGE_PAYMENT_AGE = timedelta(minutes=90)
+LOCAL_PAGE_START_SLACK = timedelta(minutes=10)
+PAYMENT_REFRESH = timedelta(minutes=4, seconds=30)
 # Timetable and reservations change rarely; fetch them at most this often.
 PLANNING_REFRESH = timedelta(minutes=4, seconds=30)
 # How far back to read your payments when looking for your runs.
