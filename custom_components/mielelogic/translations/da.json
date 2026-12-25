@@ -47,7 +47,7 @@
           "local_page": "Læs vaskeriets egen statusside (resttid og de maskiner, MieleLogic udelader)"
         },
         "data_description": {
-          "local_page": "MieleLogic skjuler resttiden, mens en maskine er reserveret. Her læses den fra vaskeriets egen side med din kontos login-link, cirka hvert 5. minut (højst hvert 2., mens du vasker)."
+          "local_page": "MieleLogic skjuler resttiden, mens en maskine er reserveret. Her læses den fra vaskeriets egen side med din kontos login-link, cirka hvert 5. minut (hvert minut, mens du vasker)."
         }
       }
     }

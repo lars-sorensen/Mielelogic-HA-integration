@@ -333,6 +333,12 @@ class LocalRuns:
             runs[number] = (run, end, end + self.GRACE)
         self._runs = runs
 
+    def set_remaining(self, number: int, minutes: int, now: dt.datetime) -> None:
+        """Take over a newer time left from MieleLogic's API."""
+        run, _, _ = self._runs[number]
+        end = now + dt.timedelta(minutes=minutes)
+        self._runs[number] = (run, end, end + self.GRACE)
+
     def current(self, now: dt.datetime) -> list[LocalRun]:
         """Runs with their time left as of now; long overdue ones are dropped."""
         self._runs = {n: v for n, v in self._runs.items() if now <= v[2]}

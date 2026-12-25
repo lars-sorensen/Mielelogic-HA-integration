@@ -75,7 +75,7 @@ betaling fra de seneste 3 timer.
 ## Hvor ofte den henter
 
 - Hvert 5. minut som standard. Det kan ændres i indstillingerne.
-- Hvert minut i det sidste kvarter af din egen vask.
+- Hvert minut, så længe en af dine egne maskiner kører.
 - Hvert 15. minut om natten, kl. 00-06.
 - Tidsplan og reservationer hentes højst hvert ca. 4½ minut.
 - Dine betalinger hentes kun, mens en kørsel endnu ikke er knyttet til nogen.
@@ -103,7 +103,7 @@ MieleLogic viser kun "Reserveret indtil ...", mens en maskine er booket, også
 når den vasker. Computeren i vaskeriet kender stadig resttiden. Under
 *MieleLogic → Konfigurer* kan du slå til, at den læses derfra. Det er slået fra
 som standard. Integrationen bruger kontoens eget login-link og læser kun
-statussiden, cirka hvert 5. minut og højst hvert andet minut, mens du vasker.
+statussiden, cirka hvert 5. minut og hvert minut, mens du vasker.
 Kl. 21-07 læses den kun, hvis du vasker. Siden viser også de maskiner,
 MieleLogic udelader; de får deres egne sensorer med status og resttid. Hverken
 linket eller kortnumre gemmes, og af andres vaske bruges kun maskinens status og

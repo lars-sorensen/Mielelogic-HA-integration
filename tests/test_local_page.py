@@ -136,11 +136,13 @@ def local_entry() -> MockConfigEntry:
     )
 
 
-def mock_laundry(aioclient_mock, html, landing=None, booked=True, transactions=None, **kwargs):
+def mock_laundry(
+    aioclient_mock, html, landing=None, booked=True, transactions=None, states=None, **kwargs
+):
     reserved = machine(5, 2, "Reserved until", "19:00", name="Stor vask")
     mock_all(
         aioclient_mock,
-        [machine(4, 2, "Reserved until", "19:00", name="Stor vask"), reserved],
+        states or [machine(4, 2, "Reserved until", "19:00", name="Stor vask"), reserved],
         tt((4, []), (5, [])),
         reservations=[{"MachineNumber": 4, "Start": "2026-12-25T12:00:00",
                        "End": "2026-12-25T14:00:00"}] if booked else [],
@@ -188,6 +190,9 @@ async def test_finish_time_during_reservation(
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
     await hass.async_block_till_done()
+    a_minute_later = page(row(5, "Storvask", "PWM 907", "Optaget,K", left(9)),
+                          row(6, "Storvask", "PWM 908", "Optaget,K", left(15)))
+    mock_laundry(aioclient_mock, a_minute_later, transactions=PAID)
     await tick(hass, freezer)
 
     assert hass.states.get("sensor.stor_vask_5_status").state == "running"
@@ -294,11 +299,11 @@ async def test_options_flow_saves_switch(
     assert e.options["scan_minutes"] == 5
 
 
-async def test_few_reads_per_wash(
+async def test_a_read_every_minute_of_a_wash(
     hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """A 50 minute wash during a reservation, and nothing before it is paid."""
+    """A 50 minute wash during a reservation, and few reads before it is paid."""
     mock_laundry(aioclient_mock, page())
     e = local_entry()
     e.add_to_hass(hass)
@@ -313,7 +318,7 @@ async def test_few_reads_per_wash(
         mock_laundry(aioclient_mock, html, transactions=paid)
         await tick(hass, freezer)
         reads += str([c[1] for c in page_calls(aioclient_mock)]).count("/fwd/")
-    assert 8 <= reads <= 18
+    assert 45 <= reads <= 50
     assert hass.states.get("binary_sensor.vaskeriet_my_laundry_running").state == "on"
 
 
@@ -558,3 +563,51 @@ async def test_page_is_left_alone_when_closed(
     aioclient_mock.mock_calls.clear()
     await tick(hass, freezer, 16)
     assert page_calls(aioclient_mock)
+
+
+async def test_dryer_that_stops_early(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory, events,
+) -> None:
+    """The API's newer time left wins over the page's older one."""
+    paid = [{**PAID[0], "MachineNumber": 3}]
+
+    def show(minutes, api):
+        text = ("Time left", f"{api} min.") if api else ("Idle", "")
+        mock_laundry(
+            aioclient_mock,
+            page(row(3, "", "PDR 514 ROP", *(
+                ("Optaget,K", left(minutes)) if minutes else ("Standby", "Ledig ")
+            ))),
+            booked=False, transactions=paid,
+            states=[machine(3, 2 if api else 1, *text, name="Stor vask")],
+        )
+
+    show(14, 14)
+    await start(hass, local_entry())
+    show(13, 13)
+    await run_until(hass, freezer, "12:02")
+    # Dry: the time left drops at once, and a moment later the dryer stops.
+    show(2, 2)
+    await run_until(hass, freezer, "12:03")
+    show(0, 0)
+    await run_until(hass, freezer, "12:12")
+    assert hass.states.get("sensor.stor_vask_3_status").state == "idle"
+    assert hass.states.get("binary_sensor.vaskeriet_my_laundry_running").state == "off"
+    assert events == [("12:03", "soon", "Tørretumbler 3"), ("12:04", "done", "Tørretumbler 3")]
+
+
+async def test_second_machine_shows_up_within_a_minute(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Started while another one of yours runs, on a machine the API leaves out."""
+    washer = row(5, "Storvask", "PWM 907", "Optaget,K", left(40))
+    mock_laundry(aioclient_mock, page(washer), transactions=PAID)
+    await start(hass, local_entry())
+    await run_until(hass, freezer, "12:05")
+    dryer = row(7, "", "PDR 514", "Optaget,K", left(12))
+    mock_laundry(aioclient_mock, page(washer, dryer), transactions=PAID)
+    await run_until(hass, freezer, "12:06")
+    machines = hass.states.get("sensor.vaskeriet_my_laundry_finishes").attributes["machines"]
+    assert [m["machine"] for m in machines] == [5, 7]
