@@ -154,6 +154,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self._local_paid: dt.datetime | None = None
         self.local_runs = LocalRuns()
         self._local_idle: set[str] = set()
+        self._local_others: set[str] = set()
         self._local_next: dt.datetime | None = None
         # All machines as last followed, with the names the messages use.
         self._tracked: dict[str, Machine] = {}
@@ -411,6 +412,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             known_mine=local_mine,
             # A look at the page right now settles what is still running.
             ended=self._local_idle if self.local_ok_at == now else (),
+            not_mine=self._local_others if self.local_ok_at == now else (),
         )
         data.mine = {k for k in tracked if self.tracker.is_mine(k)}
         data.finish = {
@@ -509,6 +511,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self.local_runs.update(status, now)
         self._update_page_machines(status, now)
         self._local_idle = {f"{self.laundry}_{n}" for n in status.idle}
+        self._local_others = {f"{self.laundry}_{n}" for n in status.others}
         washing = self.local_runs or self._paid_wash_pending(now)
         wait = FAST_INTERVAL if washing else LOCAL_PAGE_INTERVAL
         # A little slack, so the poll that lands on the minute counts.

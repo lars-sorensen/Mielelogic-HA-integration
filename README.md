@@ -106,9 +106,8 @@ som standard. Integrationen bruger kontoens eget login-link og læser kun
 statussiden, cirka hvert 5. minut og hvert minut, mens du vasker.
 Kl. 21-07 læses den kun, hvis du vasker. Siden viser også de maskiner,
 MieleLogic udelader; de får deres egne sensorer med status og resttid. Hverken
-linket eller kortnumre gemmes, og af andres vaske bruges kun maskinens status og
-tid. Spørg
-gerne vaskeriets ejer, før du slår det til.
+linket eller kortnumre gemmes. Af andres vaske bruges kun maskinens status og
+tid, og at vasken ikke er din. Spørg gerne vaskeriets ejer, før du slår det til.
 
 Når sluttiden er kendt, tæller Home Assistant selv ned. "Snart færdig" kommer
 derfor til tiden, også hvis MieleLogic eller siden er nede imens. Kan siden slet

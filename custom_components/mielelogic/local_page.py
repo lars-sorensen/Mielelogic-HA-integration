@@ -86,6 +86,8 @@ class LocalStatus:
     idle: frozenset[int] = frozenset()
     # Every washer and dryer on the page.
     machines: dict[int, PageMachine] = field(default_factory=dict, compare=False)
+    # Runs started with a card that is not on your account.
+    others: frozenset[int] = frozenset()
 
 
 class _TableParser(HTMLParser):
@@ -143,6 +145,7 @@ def parse_status(html: str, laundry: int, cards: Iterable[str]) -> LocalStatus |
     mine: dict[int, LocalRun] = {}
     unclear: set[int] = set()
     idle: set[int] = set()
+    others: set[int] = set()
     machines: dict[int, PageMachine] = {}
     for row in _parse(html).rows:
         texts = [text for text, _ in row]
@@ -168,7 +171,10 @@ def parse_status(html: str, laundry: int, cards: Iterable[str]) -> LocalStatus |
             (unclear if _BUSY_RE.search(status) else idle).add(int(number))
             continue
         card = _CARD_RE.search(title, remaining.end())
-        if card is None or card.group(1) not in own:
+        if card is None or not own:
+            continue  # the page doesn't tell whose it is
+        if card.group(1) not in own:
+            others.add(int(number))
             continue
         mine[int(number)] = LocalRun(
             number=int(number),
@@ -178,7 +184,9 @@ def parse_status(html: str, laundry: int, cards: Iterable[str]) -> LocalStatus |
         )
     if not columns:
         return None
-    return LocalStatus(mine, frozenset(unclear), frozenset(idle), machines)
+    return LocalStatus(
+        mine, frozenset(unclear), frozenset(idle), machines, frozenset(others)
+    )
 
 
 def _page_machine(
