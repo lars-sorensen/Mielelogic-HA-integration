@@ -162,8 +162,8 @@ async def test_full_cycle(
     finish = hass.states.get("sensor.vaskeriet_my_laundry_finishes")
     assert dt.datetime.fromisoformat(finish.state) == dt.datetime.fromisoformat("2026-12-20T16:50:00+00:00")
     assert [(w["machine"], w["start"]) for w in windows] == [(1, "2026-12-20T19:00:00+01:00")]
-    # Calm polling while there is long to go, fast near the end.
-    assert e.runtime_data.update_interval == dt.timedelta(minutes=5)
+    # Every minute, for as long as something of yours runs.
+    assert e.runtime_data.update_interval == dt.timedelta(minutes=1)
     mock_all(aioclient_mock, [machine(1, 2, "Time left", "12 min")], timetable2)
     freezer.tick(dt.timedelta(minutes=5, seconds=1))
     async_fire_time_changed(hass)

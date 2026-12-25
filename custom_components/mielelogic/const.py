@@ -21,18 +21,14 @@ DEFAULT_NEXT_MIN_MINUTES = 70
 
 SCOPES = {"DA": "Danmark", "NO": "Norge"}
 
-# Poll every minute only while one of your machines is close to done, and slowly
-# at night.
+# Poll every minute while one of your machines runs, and slowly at night.
 FAST_INTERVAL = timedelta(minutes=1)
-FAST_BELOW_MINUTES = 15
 NIGHT_INTERVAL = timedelta(minutes=15)
 NIGHT_HOURS = range(6)
 # The laundry's own status page is read about every 5 minutes while the laundry
-# is open. While you wash the next look comes after half the time left, within
-# these limits. Leave it alone when it fails.
+# is open, and every minute while you wash. Leave it alone when it fails.
 LOCAL_PAGE_HOURS = range(7, 21)
-LOCAL_PAGE_MIN_INTERVAL = timedelta(minutes=2)
-LOCAL_PAGE_MAX_INTERVAL = timedelta(minutes=5)
+LOCAL_PAGE_INTERVAL = timedelta(minutes=5)
 LOCAL_PAGE_BACKOFF = timedelta(minutes=10)
 # You wash after a payment of yours this recent,
 # until the wash is seen to be over. It gets a few minutes to show up first.

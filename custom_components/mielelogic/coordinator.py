@@ -40,12 +40,10 @@ from .const import (
     EVENT_LAUNDRY_SOON,
     EVENT_WATCHDOG_EXPIRED,
     EVENT_WATCHDOG_FOUND,
-    FAST_BELOW_MINUTES,
     FAST_INTERVAL,
     LOCAL_PAGE_BACKOFF,
     LOCAL_PAGE_HOURS,
-    LOCAL_PAGE_MAX_INTERVAL,
-    LOCAL_PAGE_MIN_INTERVAL,
+    LOCAL_PAGE_INTERVAL,
     LOCAL_PAGE_PAYMENT_AGE,
     LOCAL_PAGE_START_SLACK,
     MAX_ERROR_BACKOFF,
@@ -392,13 +390,14 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             k: m for k, m in tracked.items() if k not in self._api_machines and m.active
         }
 
-        # Payments are only needed while a run is not yet known to be yours.
+        # Payments are only needed while a run is not yet known to be yours. A
+        # look at the page right now has already told which ones are.
         unknown_runs = [
             k
             for k, m in tracked.items()
             if m.active and k not in local_mine and not self.tracker.is_mine(k)
         ]
-        if read_payments and unknown_runs and self._payments_at != now:
+        if read_payments and unknown_runs and now not in (self._payments_at, self.local_ok_at):
             await self._async_refresh_payments(now, tz)
 
         finished = self.tracker.update(
@@ -488,7 +487,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             and self.local_error is None
         )
         due = self._local_next is None or now >= self._local_next
-        if not (due or just_paid or self._local_outdated(now)):
+        if not (due or just_paid):
             return
         if now.hour not in LOCAL_PAGE_HOURS and not (
             self.local_runs or self._paid_wash_pending(now)
@@ -510,31 +509,12 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self.local_runs.update(status, now)
         self._update_page_machines(status, now)
         self._local_idle = {f"{self.laundry}_{n}" for n in status.idle}
-        left = min((run.remaining for run in self.local_runs.current(now)), default=0)
-        wait = LOCAL_PAGE_MAX_INTERVAL
-        if self.local_runs or self._paid_wash_pending(now):
-            wait = min(max(dt.timedelta(minutes=left / 2), LOCAL_PAGE_MIN_INTERVAL), wait)
+        washing = self.local_runs or self._paid_wash_pending(now)
+        wait = FAST_INTERVAL if washing else LOCAL_PAGE_INTERVAL
         # A little slack, so the poll that lands on the minute counts.
         self._local_next = now + wait - dt.timedelta(seconds=10)
         if not self.local_runs:
             self._payments_done = now - LOCAL_PAGE_START_SLACK
-
-    def _local_outdated(self, now: dt.datetime) -> bool:
-        """The API says a machine is free that the page last had running for you.
-
-        A dryer stops when the clothes are dry, often long before its time is up.
-        """
-        return (
-            self._states_ok_at == now
-            and self.local_error is None
-            and self.local_ok_at is not None
-            and now - self.local_ok_at >= LOCAL_PAGE_MIN_INTERVAL
-            and any(
-                (m := self._api_machines.get(f"{self.laundry}_{run.number}")) is not None
-                and m.status == STATUS_IDLE
-                for run in self.local_runs.current(now)
-            )
-        )
 
     def _update_page_machines(self, status: LocalStatus, now: dt.datetime) -> None:
         """Keep the machines the API leaves out as the page shows them."""
@@ -603,7 +583,12 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
                 # The API shows the time left itself, from right now.
                 self.local_runs.set_remaining(run.number, known.remaining, now)
                 continue
-            if key not in old and known.status == STATUS_IDLE and run.remaining == 0:
+            if (
+                key not in old
+                and known.status == STATUS_IDLE
+                and run.remaining == 0
+                and self.local_ok_at != now
+            ):
                 continue  # its time was up, and the API agrees
             tracked[key] = replace(known, status=STATUS_RUNNING, remaining=run.remaining)
         return tracked, mine
@@ -654,11 +639,9 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
     def _next_interval(self, now: dt.datetime) -> dt.timedelta:
         data = self._data
         if data.my_active:
-            # Without a finish time yet, look again soon.
-            left = min(data.finish.values(), default=now) - now
-            if left <= dt.timedelta(minutes=FAST_BELOW_MINUTES):
-                return FAST_INTERVAL
-            return self._normal_interval(self.config_entry)
+            return FAST_INTERVAL
+        if self._local is not None and self.local_error is None and self._paid_wash_pending(now):
+            return FAST_INTERVAL  # paid, but not seen running yet
         if self.watchdog_active:
             return WATCHDOG_NIGHT_INTERVAL if now.hour in NIGHT_HOURS else WATCHDOG_INTERVAL
         if now.hour in NIGHT_HOURS:

@@ -190,6 +190,9 @@ async def test_finish_time_during_reservation(
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
     await hass.async_block_till_done()
+    a_minute_later = page(row(5, "Storvask", "PWM 907", "Optaget,K", left(9)),
+                          row(6, "Storvask", "PWM 908", "Optaget,K", left(15)))
+    mock_laundry(aioclient_mock, a_minute_later, transactions=PAID)
     await tick(hass, freezer)
 
     assert hass.states.get("sensor.stor_vask_5_status").state == "running"
@@ -296,11 +299,11 @@ async def test_options_flow_saves_switch(
     assert e.options["scan_minutes"] == 5
 
 
-async def test_few_reads_per_wash(
+async def test_a_read_every_minute_of_a_wash(
     hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """A 50 minute wash during a reservation, and nothing before it is paid."""
+    """A 50 minute wash during a reservation, and few reads before it is paid."""
     mock_laundry(aioclient_mock, page())
     e = local_entry()
     e.add_to_hass(hass)
@@ -315,7 +318,7 @@ async def test_few_reads_per_wash(
         mock_laundry(aioclient_mock, html, transactions=paid)
         await tick(hass, freezer)
         reads += str([c[1] for c in page_calls(aioclient_mock)]).count("/fwd/")
-    assert 8 <= reads <= 18
+    assert 45 <= reads <= 50
     assert hass.states.get("binary_sensor.vaskeriet_my_laundry_running").state == "on"
 
 
@@ -592,3 +595,19 @@ async def test_dryer_that_stops_early(
     assert hass.states.get("sensor.stor_vask_3_status").state == "idle"
     assert hass.states.get("binary_sensor.vaskeriet_my_laundry_running").state == "off"
     assert events == [("12:03", "soon", "Tørretumbler 3"), ("12:04", "done", "Tørretumbler 3")]
+
+
+async def test_second_machine_shows_up_within_a_minute(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Started while another one of yours runs, on a machine the API leaves out."""
+    washer = row(5, "Storvask", "PWM 907", "Optaget,K", left(40))
+    mock_laundry(aioclient_mock, page(washer), transactions=PAID)
+    await start(hass, local_entry())
+    await run_until(hass, freezer, "12:05")
+    dryer = row(7, "", "PDR 514", "Optaget,K", left(12))
+    mock_laundry(aioclient_mock, page(washer, dryer), transactions=PAID)
+    await run_until(hass, freezer, "12:06")
+    machines = hass.states.get("sensor.vaskeriet_my_laundry_finishes").attributes["machines"]
+    assert [m["machine"] for m in machines] == [5, 7]

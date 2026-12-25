@@ -47,7 +47,7 @@
           "local_page": "Read the laundry's own status page (time left and the machines MieleLogic leaves out)"
         },
         "data_description": {
-          "local_page": "MieleLogic hides the time left while a machine is reserved. This reads it from the laundry's own page with your account's sign-in link, about every 5 minutes (at most every 2 while you wash)."
+          "local_page": "MieleLogic hides the time left while a machine is reserved. This reads it from the laundry's own page with your account's sign-in link, about every 5 minutes (every minute while you wash)."
         }
       }
     }
