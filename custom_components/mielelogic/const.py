@@ -49,6 +49,10 @@ MAX_ERROR_BACKOFF = timedelta(minutes=30)
 STALE_AFTER = timedelta(minutes=15)
 
 EVENT_FREE_WINDOW = f"{DOMAIN}_free_window"
+# One event per machine and whole minute left, from this many minutes on, so an
+# automation can pick its minute with plain event_data.
+EVENT_LAUNDRY_SOON = f"{DOMAIN}_laundry_soon"
+SOON_MINUTES = 30
 EVENT_LAUNDRY_FINISHED = f"{DOMAIN}_laundry_finished"
 EVENT_WATCHDOG_FOUND = f"{DOMAIN}_watchdog_found"
 EVENT_WATCHDOG_EXPIRED = f"{DOMAIN}_watchdog_expired"

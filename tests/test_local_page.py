@@ -10,7 +10,11 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
-from custom_components.mielelogic.const import CONF_LOCAL_PAGE, EVENT_LAUNDRY_FINISHED
+from custom_components.mielelogic.const import (
+    CONF_LOCAL_PAGE,
+    EVENT_LAUNDRY_FINISHED,
+    EVENT_LAUNDRY_SOON,
+)
 from custom_components.mielelogic.local_page import (
     LocalRun,
     LocalRuns,
@@ -154,6 +158,10 @@ async def test_finish_time_during_reservation(
     mock_laundry(aioclient_mock, both)
     finished = []
     hass.bus.async_listen(EVENT_LAUNDRY_FINISHED, lambda ev: finished.append(ev.data["machine"]))
+    soon = []
+    hass.bus.async_listen(
+        EVENT_LAUNDRY_SOON, lambda ev: soon.append((ev.data["machine"], ev.data["minutes_left"]))
+    )
     e = local_entry()
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
@@ -182,6 +190,9 @@ async def test_finish_time_during_reservation(
     mock_laundry(aioclient_mock, page(row(6, "Storvask", "PWM 908", "Standby", "Ledig ")))
     await tick(hass, freezer, 2)
     assert finished == [5, 6]
+    # Every minute once, although the page was read every second minute.
+    assert len(soon) == len(set(soon))
+    assert {(6, m) for m in range(5, 31)} <= set(soon)
     assert hass.states.get("sensor.vaskeriet_my_laundry_finishes").state == "unknown"
 
 

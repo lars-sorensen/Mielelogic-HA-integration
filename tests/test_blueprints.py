@@ -31,8 +31,8 @@ BLUEPRINTS = Path(__file__).parent.parent / "custom_components" / "mielelogic" /
         ("free_window", {"notify_device": "abc"}),
         ("free_window", {"notify_device": "abc", "clear_after": 60}),
         ("watchdog", {"notify_device": "abc", "clear_after": 60}),
-        ("laundry_done", {"notify_device": "abc", "finish_sensor": "sensor.x"}),
-        ("laundry_done", {"notify_device": ["abc", "def"], "finish_sensor": "sensor.x"}),
+        ("laundry_done", {"notify_device": "abc"}),
+        ("laundry_done", {"notify_device": ["abc", "def"]}),
         ("reservation_reminder", {"notify_device": ["abc"], "reservation_sensor": "sensor.x"}),
     ],
 )
@@ -46,10 +46,7 @@ async def test_blueprint_renders_valid_automation(hass: HomeAssistant, name: str
 
 @pytest.mark.parametrize(
     ("name", "sensor_input", "minutes_before", "title"),
-    [
-        ("reservation_reminder", "reservation_sensor", 15, "⏰ Vasketid om lidt"),
-        ("laundry_done", "finish_sensor", 5, "🧺 Snart færdig"),
-    ],
+    [("reservation_reminder", "reservation_sensor", 15, "⏰ Vasketid om lidt")],
 )
 async def test_time_based_blueprint_notifies(
     hass: HomeAssistant,
@@ -105,3 +102,48 @@ async def test_time_based_blueprint_notifies(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
     assert [call.data["title"] for call in calls] == [title]
+
+
+async def test_laundry_done_updates_one_message_per_machine(hass: HomeAssistant) -> None:
+    """ "Færdig" has the same tag as that machine's "Snart færdig", and no other."""
+    await hass.config.async_set_time_zone("Europe/Copenhagen")
+    target = Path(hass.config.path("blueprints", "automation", "mielelogic"))
+    await hass.async_add_executor_job(
+        lambda: (
+            target.mkdir(parents=True, exist_ok=True),
+            shutil.copy(BLUEPRINTS / "laundry_done.yaml", target),
+        )
+    )
+    entry = MockConfigEntry(domain="mobile_app")
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("mobile_app", "phone")}, name="My Phone"
+    )
+    calls = async_mock_service(hass, "notify", "mobile_app_my_phone")
+    # An automation made with the older blueprint still names finish_sensor.
+    inputs = {"notify_device": [device.id], "minutes_before": 5.0, "finish_sensor": "sensor.x"}
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {"automation": {"use_blueprint": {"path": "mielelogic/laundry_done.yaml", "input": inputs}}},
+    )
+    await hass.async_block_till_done()
+
+    base = {"machine_name": "Stor vask", "laundry": 3444}
+    for machine in (5, 6):
+        for left in (6, 5, 4):
+            hass.bus.async_fire(
+                "mielelogic_laundry_soon",
+                {**base, "machine": machine, "minutes_left": left,
+                 "finish": "2026-12-25T11:59:00+00:00"},
+            )
+            await hass.async_block_till_done()
+    hass.bus.async_fire("mielelogic_laundry_finished", {**base, "machine": 5})
+    await hass.async_block_till_done()
+
+    assert [(c.data["title"], c.data["data"]["tag"]) for c in calls] == [
+        ("🧺 Snart færdig", "mielelogic_vask_3444_5"),
+        ("🧺 Snart færdig", "mielelogic_vask_3444_6"),
+        ("✅ Færdig", "mielelogic_vask_3444_5"),
+    ]
+    assert " ".join(calls[0].data["message"].split()) == "Stor vask 5 er færdig ca. kl. 12:59."

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import math
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -36,6 +37,7 @@ from .const import (
     DOMAIN,
     EVENT_FREE_WINDOW,
     EVENT_LAUNDRY_FINISHED,
+    EVENT_LAUNDRY_SOON,
     EVENT_WATCHDOG_EXPIRED,
     EVENT_WATCHDOG_FOUND,
     FAST_INTERVAL,
@@ -50,6 +52,7 @@ from .const import (
     PAYMENT_REFRESH,
     PLANNING_REFRESH,
     RATE_LIMIT_BACKOFF,
+    SOON_MINUTES,
     SOON_RESERVATION,
     STALE_AFTER,
     WATCHDOG_HORIZON,
@@ -137,6 +140,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             )
         self.local_runs = LocalRuns()
         self._local_next: dt.datetime | None = None
+        # Fewest minutes left announced so far for each of your running machines.
+        self._announced: dict[str, int] = {}
         self.payments: list[Payment] = []
         self._payments_at: dt.datetime | None = None
         # Washes paid up to this moment are known to be over.
@@ -336,6 +341,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         data.finish = {
             k: t for k in data.mine if (t := self.tracker.finish_time(k)) is not None
         }
+        self._fire_soon(tracked, now)
         for key in finished:
             machine = tracked[key]
             self.hass.bus.async_fire(
@@ -349,6 +355,26 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             )
         self.update_interval = self._next_interval(now)
         return data
+
+    def _fire_soon(self, machines: dict[str, Machine], now: dt.datetime) -> None:
+        """Announce every whole minute left once per run, also ones a poll skipped."""
+        finish = self._data.finish
+        self._announced = {k: v for k, v in self._announced.items() if k in finish}
+        for key, when in finish.items():
+            left = max(1, math.ceil((when - now).total_seconds() / 60))
+            before = self._announced.get(key, SOON_MINUTES + 1)
+            for minutes in range(before - 1, left - 1, -1):
+                self.hass.bus.async_fire(
+                    EVENT_LAUNDRY_SOON,
+                    {
+                        "machine": machines[key].number,
+                        "machine_name": machines[key].name,
+                        "laundry": self.laundry,
+                        "minutes_left": minutes,
+                        "finish": when.isoformat(),
+                    },
+                )
+            self._announced[key] = min(before, left)
 
     # -------------------------------------------------------- status page
 

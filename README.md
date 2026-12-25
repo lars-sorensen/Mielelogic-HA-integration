@@ -48,6 +48,8 @@ direkte med MieleLogic, så der er ingen proxy imellem, der kan gå ned.
 - `mielelogic_free_window` kommer, når et nyt ledigt vindue dukker op, fx
   fordi nogen har aflyst. Et vindue, der bare er blevet længere, tæller ikke
   som nyt, og du får ikke en byge af beskeder efter en genstart.
+- `mielelogic_laundry_soon` kommer én gang for hvert helt minut (`minutes_left`),
+  fra der er 30 minutter tilbage af en af dine kørsler.
 - `mielelogic_laundry_finished` kommer, når en af dine kørsler er færdig.
 - `mielelogic_watchdog_found` og `mielelogic_watchdog_expired` kommer fra
   vagthunden: den første, når den har fundet en tid, den anden, når den har
@@ -117,7 +119,7 @@ bliver dine ændringer overskrevet ved næste opdatering.
 Alle blueprints kan sende til flere telefoner på én gang.
 
 - **laundry_done.yaml**: giver besked X minutter før din vask er færdig og
-  igen, når den er færdig.
+  igen, når den er færdig. Den sidste besked erstatter den første.
 - **reservation_reminder.yaml**: giver besked X minutter (standard 15) før
   jeres næste reservation starter.
 - **free_window.yaml**: giver besked om nye ledige vinduer, med filter på
