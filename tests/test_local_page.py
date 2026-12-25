@@ -89,6 +89,7 @@ def test_parse_keeps_only_own_runs() -> None:
         {5: LocalRun(5, "Storvask", "washer", 3), 6: LocalRun(6, "Storvask", "washer", 7)},
         frozenset({2}),
         frozenset({4}),
+        others=frozenset({1}),
     )
     assert "555" not in repr(status) and CARD not in repr(status)
 
@@ -611,3 +612,40 @@ async def test_second_machine_shows_up_within_a_minute(
     await run_until(hass, freezer, "12:06")
     machines = hass.states.get("sensor.vaskeriet_my_laundry_finishes").attributes["machines"]
     assert [m["machine"] for m in machines] == [5, 7]
+
+
+async def test_paid_machine_that_somebody_else_runs_now(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory, events,
+) -> None:
+    """You washed on it earlier; after a restart only the payment is known."""
+    api = [machine(5, 2, "Time left", "6 min.", name="Stor vask")]
+    theirs = page(row(5, "Storvask", "PWM 907", "Optaget,K", left(6, "555")))
+    mock_laundry(aioclient_mock, theirs, booked=False, transactions=PAID, states=api)
+    await start(hass, local_entry())
+    await run_until(hass, freezer, "12:03")
+    assert hass.states.get("sensor.stor_vask_5_status").state == "running"
+    assert hass.states.get("binary_sensor.stor_vask_5_my_laundry").state == "off"
+    assert hass.states.get("binary_sensor.vaskeriet_my_laundry_running").state == "off"
+    assert events == []
+
+
+async def test_somebody_else_starts_right_after_you(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory, events,
+) -> None:
+    """The machine never looks free, but yours is over."""
+    def show(minutes, card=CARD):
+        mock_laundry(
+            aioclient_mock, page(row(5, "Storvask", "PWM 907", "Optaget,K", left(minutes, card))),
+            booked=False, transactions=PAID,
+            states=[machine(5, 2, "Time left", f"{minutes} min.", name="Stor vask")],
+        )
+
+    show(1)
+    await start(hass, local_entry())
+    assert hass.states.get("binary_sensor.stor_vask_5_my_laundry").state == "on"
+    show(60, "555")
+    await run_until(hass, freezer, "12:04")
+    assert hass.states.get("binary_sensor.stor_vask_5_my_laundry").state == "off"
+    assert [e for e in events if e[1] == "done"] == [("12:02", "done", "Stor vask 5")]

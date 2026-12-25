@@ -251,6 +251,16 @@ class OwnershipTracker:
     owned: set[str] = field(default_factory=set)
     finish: dict[str, dt.datetime] = field(default_factory=dict)
     last_status: dict[str, str] = field(default_factory=dict)
+    # Runs the status page has said are yours, and runs it said are not.
+    confirmed: set[str] = field(default_factory=set)
+    denied: set[str] = field(default_factory=set)
+
+    def _forget(self, key: str) -> None:
+        self.run_start.pop(key, None)
+        self.seen_start.pop(key, None)
+        self.finish.pop(key, None)
+        for keys in (self.owned, self.confirmed, self.denied):
+            keys.discard(key)
 
     def update(
         self,
@@ -259,23 +269,38 @@ class OwnershipTracker:
         now: dt.datetime,
         known_mine: Collection[str] = (),
         ended: Collection[str] = (),
+        not_mine: Collection[str] = (),
     ) -> list[str]:
         """Update state. Returns keys of runs of yours that just finished.
 
         known_mine are running machines known to be yours without a payment.
         ended are machines known for sure to have stopped.
+        not_mine are running machines known to be somebody else's, even if you
+        paid for that machine a while ago.
         """
         payments = list(payments)
         finished: list[str] = []
         for key, machine in machines.items():
             previous = self.last_status.get(key)
+            if key in not_mine and key in self.confirmed:
+                # Yours is over, and somebody else started it since the last look.
+                finished.append(key)
+                self._forget(key)
+                previous = STATUS_IDLE
             if machine.active:
+                if key in known_mine:
+                    self.confirmed.add(key)
+                    self.denied.discard(key)
+                elif key in not_mine:
+                    self.denied.add(key)
+                    self.owned.discard(key)
                 if key not in self.run_start:
                     self.run_start[key] = now
                     # Only a real transition tells us when it started.
                     self.seen_start[key] = previous is not None and previous not in ACTIVE_STATUSES
                 if key not in self.owned and (
-                    key in known_mine or self._matches(machine, payments, now)
+                    key in known_mine
+                    or (key not in self.denied and self._matches(machine, payments, now))
                 ):
                     self.owned.add(key)
                 self._update_finish(key, machine, now)
@@ -292,10 +317,7 @@ class OwnershipTracker:
                     continue
                 if key in self.owned and machine.status in (STATUS_IDLE, STATUS_RESERVED):
                     finished.append(key)
-                self.run_start.pop(key, None)
-                self.seen_start.pop(key, None)
-                self.owned.discard(key)
-                self.finish.pop(key, None)
+                self._forget(key)
             self.last_status[key] = machine.status
         return finished
 
