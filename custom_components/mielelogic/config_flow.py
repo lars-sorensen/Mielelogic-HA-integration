@@ -12,6 +12,7 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -27,6 +28,7 @@ from .api import MieleLogicAuthError, MieleLogicClient, MieleLogicError
 from .const import (
     CONF_LAUNDRY,
     CONF_LAUNDRY_NAME,
+    CONF_LOCAL_PAGE,
     CONF_NEXT_MIN_MINUTES,
     CONF_NOTIFY_HORIZON_HOURS,
     CONF_NOTIFY_MIN_MINUTES,
@@ -201,7 +203,11 @@ class MieleLogicOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(data={k: int(v) for k, v in user_input.items()})
+            return self.async_create_entry(
+                data={
+                    k: bool(v) if k == CONF_LOCAL_PAGE else int(v) for k, v in user_input.items()
+                }
+            )
         opts = self.config_entry.options
         return self.async_show_form(
             step_id="init",
@@ -223,6 +229,9 @@ class MieleLogicOptionsFlow(OptionsFlow):
                         CONF_NOTIFY_HORIZON_HOURS,
                         default=opts.get(CONF_NOTIFY_HORIZON_HOURS, DEFAULT_NOTIFY_HORIZON_HOURS),
                     ): _number(1, 336, 1, "h"),
+                    vol.Required(
+                        CONF_LOCAL_PAGE, default=opts.get(CONF_LOCAL_PAGE, False)
+                    ): BooleanSelector(),
                 }
             ),
         )

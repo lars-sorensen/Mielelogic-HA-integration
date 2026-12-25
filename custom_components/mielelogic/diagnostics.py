@@ -30,6 +30,11 @@ async def async_get_config_entry_diagnostics(
         "mine": sorted(data.mine),
         "finish": {k: v.isoformat() for k, v in data.finish.items()},
         "tracker_run_start": {k: v.isoformat() for k, v in coordinator.tracker.run_start.items()},
+        "status_page": {
+            "read_at": str(coordinator.local_ok_at),
+            "error": coordinator.local_error,
+            "extra_machines": {k: asdict(m) for k, m in data.extra_machines.items()},
+        },
         "reservations": [
             {"machine": r.machine, "start": r.start.isoformat(), "end": r.end.isoformat()}
             for r in data.reservations

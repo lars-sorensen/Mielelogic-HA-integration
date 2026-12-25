@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -257,8 +257,12 @@ class OwnershipTracker:
         machines: dict[str, Machine],
         payments: Iterable[Payment],
         now: dt.datetime,
+        known_mine: Collection[str] = (),
     ) -> list[str]:
-        """Update state. Returns keys of runs of yours that just finished."""
+        """Update state. Returns keys of runs of yours that just finished.
+
+        known_mine are running machines known to be yours without a payment.
+        """
         payments = list(payments)
         finished: list[str] = []
         for key, machine in machines.items():
@@ -268,7 +272,9 @@ class OwnershipTracker:
                     self.run_start[key] = now
                     # Only a real transition tells us when it started.
                     self.seen_start[key] = previous is not None and previous not in ACTIVE_STATUSES
-                if key not in self.owned and self._matches(machine, payments, now):
+                if key not in self.owned and (
+                    key in known_mine or self._matches(machine, payments, now)
+                ):
                     self.owned.add(key)
                 self._update_finish(key, machine, now)
             elif key in self.run_start:
