@@ -99,4 +99,6 @@ class Connection(MieleLogicEntity, BinarySensorEntity):
             "machine_states_from": c.states_ok_at.isoformat() if c.states_ok_at else None,
             "timetable_from": c.planning_ok_at.isoformat() if c.planning_ok_at else None,
             "last_error": c.last_error,
+            "status_page_from": c.local_ok_at.isoformat() if c.local_ok_at else None,
+            "status_page_error": c.local_error,
         }

@@ -2,14 +2,17 @@
 
 import datetime as dt
 from http.cookies import SimpleCookie
+from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 from yarl import URL
 
+from custom_components.mielelogic.api import AUTH_URL
 from custom_components.mielelogic.const import (
     CONF_LOCAL_PAGE,
     EVENT_LAUNDRY_FINISHED,
@@ -24,7 +27,18 @@ from custom_components.mielelogic.local_page import (
     status_links,
 )
 
-from .test_integration import DETAILS, LAUNDRY, entry, machine, mock_all, tt
+from .test_integration import (
+    DETAILS,
+    LAUNDRY,
+    RESERVATIONS,
+    STATES,
+    TIMETABLE,
+    TRANSACTIONS,
+    entry,
+    machine,
+    mock_all,
+    tt,
+)
 
 HOST = "http://laundry.example"
 PAID = [
@@ -74,6 +88,7 @@ def test_parse_keeps_only_own_runs() -> None:
     assert status == LocalStatus(
         {5: LocalRun(5, "Storvask", "washer", 3), 6: LocalRun(6, "Storvask", "washer", 7)},
         frozenset({2}),
+        frozenset({4}),
     )
     assert "555" not in repr(status) and CARD not in repr(status)
 
@@ -103,11 +118,14 @@ def test_runs_survive_a_short_outage_only() -> None:
     runs = LocalRuns()
     runs.update(LocalStatus({5: LocalRun(5, "Storvask", "washer", 10)}, frozenset()), now)
     assert runs.current(now + dt.timedelta(minutes=4))[0].remaining == 6
-    # In use without a time left: still running.
-    runs.update(LocalStatus({}, frozenset({5})), now + dt.timedelta(minutes=5))
-    assert runs
-    assert runs.current(now + dt.timedelta(minutes=16)) == []
+    assert runs.current(now + dt.timedelta(minutes=14))[0].remaining == 0
+    # In use without a time left: still running, but not for ever.
+    runs.update(LocalStatus({}, frozenset({5})), now + dt.timedelta(minutes=14))
+    assert runs.current(now + dt.timedelta(minutes=30))
+    assert runs.current(now + dt.timedelta(minutes=41)) == []
     assert not runs
+    runs.update(LocalStatus({5: LocalRun(5, "Storvask", "washer", 10)}, frozenset()), now)
+    assert runs.current(now + dt.timedelta(minutes=16)) == []
 
 
 def local_entry() -> MockConfigEntry:
@@ -303,3 +321,164 @@ async def test_few_reads_per_wash(
         reads += str([c[1] for c in page_calls(aioclient_mock)]).count("/fwd/")
     assert 5 <= reads <= 15
     assert hass.states.get("binary_sensor.vaskeriet_my_laundry_running").state == "on"
+
+
+# ------------------------------------------------------------ when things fail
+
+
+@pytest.fixture
+def events(hass: HomeAssistant):
+    """(minute, kind, machine) of every 5-minute warning and every finish."""
+    log = []
+
+    def note(kind):
+        def _add(ev):
+            if kind == "done" or ev.data["minutes_left"] == 5:
+                name = f"{ev.data['machine_name']} {ev.data['machine']}"
+                log.append((dt_util.now().strftime("%H:%M"), kind, name))
+        return _add
+
+    hass.bus.async_listen(EVENT_LAUNDRY_SOON, note("soon"))
+    hass.bus.async_listen(EVENT_LAUNDRY_FINISHED, note("done"))
+    return log
+
+
+async def run_until(hass, freezer, clock):
+    """Tick on whole minutes, like the real clock."""
+    end = dt.datetime.fromisoformat(f"2026-12-25T{clock}:00+01:00")
+    while dt_util.now() < end:
+        freezer.move_to(min(dt_util.now().replace(second=0, microsecond=0)
+                            + dt.timedelta(minutes=1), end))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+
+async def start(hass, e):
+    e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_signs_in_again_when_the_session_ended(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    html = page(row(5, "Storvask", "PWM 907", "Optaget,K", left(40)))
+    mock_laundry(aioclient_mock, html, transactions=PAID)
+    e = local_entry()
+    await start(hass, e)
+    assert e.runtime_data.local_error is None
+
+    mock_laundry(aioclient_mock, "", landing=html, transactions=PAID)
+    aioclient_mock._mocks = [m for m in aioclient_mock._mocks if str(m._url) != PAGE]
+    aioclient_mock.get(PAGE, status=401)
+    await run_until(hass, freezer, "12:12")
+    assert [str(c[1]) for c in page_calls(aioclient_mock)] == [PAGE, LOGIN]
+    assert e.runtime_data.local_error is None
+
+
+async def test_messages_come_on_time_while_everything_is_down(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory, events,
+) -> None:
+    html = page(row(5, "Storvask", "PWM 907", "Optaget,K", left(30)))
+    mock_laundry(aioclient_mock, html, transactions=PAID)
+    await start(hass, local_entry())
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(AUTH_URL, status=503)
+    for url in (STATES, TIMETABLE, RESERVATIONS, TRANSACTIONS, DETAILS, PAGE):
+        aioclient_mock.get(url, status=503)
+    await run_until(hass, freezer, "12:50")
+    assert events[0] == ("12:26", "soon", "Stor vask 5")
+    assert [e[1:] for e in events] == [("soon", "Stor vask 5"), ("done", "Stor vask 5")]
+    assert "12:31" <= events[1][0] <= "12:41"
+
+
+async def test_finish_is_announced_although_the_timetable_fails(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory, events,
+) -> None:
+    mock_laundry(aioclient_mock, page(row(6, "Storvask", "PWM 908", "Optaget,K", left(3))),
+                 transactions=PAID)
+    await start(hass, local_entry())
+    mock_laundry(aioclient_mock, page(row(6, "Storvask", "PWM 908", "Standby", "")),
+                 transactions=PAID)
+    aioclient_mock._mocks = [m for m in aioclient_mock._mocks if str(m._url) != TIMETABLE]
+    aioclient_mock.get(TIMETABLE, status=500)
+    await run_until(hass, freezer, "12:15")
+    assert [e[1:] for e in events] == [("soon", "Stor vask 6"), ("done", "Stor vask 6")]
+
+
+async def test_reservation_text_does_not_end_a_wash_without_the_page(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory, events,
+) -> None:
+    """The next reservation starts while yours runs, and only the API is used."""
+    empty = tt((5, []))
+    mock_all(aioclient_mock, [machine(5, 1, "Idle", name="Stor vask")], empty)
+    await start(hass, entry())
+    paid = [{**PAID[0], "TransactionTime": "2026-12-25T12:03:00"}]
+    running = machine(5, 2, "Time left: 20 min.", name="Stor vask")
+    mock_all(aioclient_mock, [running], empty, transactions=paid)
+    await run_until(hass, freezer, "12:06")
+    reserved = machine(5, 2, "Reserved until", "14:00", name="Stor vask")
+    mock_all(aioclient_mock, [reserved], empty, transactions=paid)
+    await run_until(hass, freezer, "12:40")
+    assert [e[1:] for e in events] == [("soon", "Stor vask 5"), ("done", "Stor vask 5")]
+    assert events[0][0] == "12:21" and "12:26" <= events[1][0] <= "12:28"
+
+
+async def test_old_answers_do_not_move_the_finish_time(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory, events,
+) -> None:
+    empty = tt((5, []))
+    mock_all(aioclient_mock, [machine(5, 1, "Idle", name="Stor vask")], empty)
+    await start(hass, entry())
+    paid = [{**PAID[0], "TransactionTime": "2026-12-25T12:03:00"}]
+    mock_all(aioclient_mock, [machine(5, 2, "Time left: 30 min.", name="Stor vask")], empty,
+             transactions=paid)
+    await run_until(hass, freezer, "12:06")
+    finish = hass.states.get("sensor.vaskeriet_my_laundry_finishes").state
+    mock_all(aioclient_mock, [], empty, transactions=paid)
+    await run_until(hass, freezer, "12:32")
+    assert hass.states.get("sensor.vaskeriet_my_laundry_finishes").state == finish
+    assert events == [("12:31", "soon", "Stor vask 5")]
+
+
+async def test_second_wash_and_dryer_get_their_own_messages(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory, events,
+) -> None:
+    def show(washer, dryer):
+        mock_laundry(aioclient_mock, page(
+            row(5, "Storvask", "PWM 907", "Optaget,K", left(washer)),
+            row(4, "", "PDR 514 ROP", "Optaget,K", left(dryer)),
+        ), transactions=PAID)
+
+    show(2, 30)
+    await start(hass, local_entry())
+    # Emptied and started again between two looks.
+    for minute in range(2, 45):
+        show(max(0, 42 - minute), max(0, 30 - minute))
+        await run_until(hass, freezer, f"12:{minute:02}")
+    assert [e for e in events if e[1] == "soon"] == [
+        ("12:01", "soon", "Stor vask 5"),
+        ("12:26", "soon", "Tørretumbler 4"),
+        ("12:37", "soon", "Stor vask 5"),
+    ]
+
+
+async def test_odd_page_does_not_stop_the_rest(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory, caplog: pytest.LogCaptureFixture,
+) -> None:
+    mock_laundry(aioclient_mock, page(), transactions=PAID)
+    e = local_entry()
+    with patch("custom_components.mielelogic.local_page.parse_status",
+               side_effect=ValueError(LOGIN)):
+        await start(hass, e)
+    assert e.runtime_data.local_error == "ValueError"
+    assert hass.states.get("sensor.stor_vask_5_status").state == "reserved"
+    ours = [r.getMessage() for r in caplog.records if "mielelogic" in r.name]
+    assert not any("SECRETCODE" in m for m in ours)

@@ -108,6 +108,11 @@ minut først og oftere mod slutningen (højst hvert andet minut).
 Kun dine egne vaske bruges, og hverken linket eller kortnumre gemmes. Spørg
 gerne vaskeriets ejer, før du slår det til.
 
+Når sluttiden er kendt, tæller Home Assistant selv ned. "Snart færdig" kommer
+derfor til tiden, også hvis MieleLogic eller siden er nede imens. Kan siden slet
+ikke læses under en booket vask, kommer der ingen besked; fejlen står på
+*MieleLogic-forbindelse* som `status_page_error`.
+
 ## Blueprints
 
 Integrationen lægger selv sine blueprints i
