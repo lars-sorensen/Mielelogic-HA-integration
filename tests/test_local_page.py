@@ -531,3 +531,30 @@ def test_parse_every_machine() -> None:
     assert (status.machines[7].status, status.machines[7].until) == ("unknown", None)
     assert (status.machines[6].status, status.machines[6].remaining) == ("running", 7)
     assert not status.mine and "555" not in repr(status)
+
+
+async def test_page_is_left_alone_when_closed(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Only a late wash of your own is worth a look after nine."""
+    freezer.move_to("2026-12-25T21:01:00+01:00")
+    html = page(row(6, "Storvask", "PWM 908", "Optaget,K", left(40)))
+    mock_laundry(aioclient_mock, html, booked=False)
+    e = local_entry()
+    e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    await tick(hass, freezer, 40)
+    assert page_calls(aioclient_mock) == []
+
+    paid = [{**PAID[1], "TransactionTime": "2026-12-25T21:40:00"}]
+    mock_laundry(aioclient_mock, html, booked=False, transactions=paid)
+    await tick(hass, freezer, 20)
+    assert page_calls(aioclient_mock)
+    assert hass.states.get("binary_sensor.vaskeriet_my_laundry_running").state == "on"
+
+    freezer.move_to("2026-12-26T07:01:00+01:00")
+    mock_laundry(aioclient_mock, html, booked=False)
+    aioclient_mock.mock_calls.clear()
+    await tick(hass, freezer, 16)
+    assert page_calls(aioclient_mock)
