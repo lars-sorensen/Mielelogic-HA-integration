@@ -96,6 +96,16 @@ adgangskoden, beder HA dig selv om at logge ind igen.
 4. Enheder og tjenester → Tilføj integration → *MieleLogic*. Log ind med din
    MieleLogic-konto og vælg land.
 
+## Resttid på en booket maskine
+
+MieleLogic viser kun "Reserveret indtil ...", mens en maskine er booket, også
+når den vasker. Computeren i vaskeriet kender stadig resttiden. Under
+*MieleLogic → Konfigurer* kan du slå til, at den læses derfra. Det er slået fra
+som standard. Integrationen bruger kontoens eget login-link, læser kun
+statussiden, højst hvert andet minut og kun under din egen booking (og til din
+vask er færdig). Kun dine egne vaske bruges, og hverken linket eller kortnumre
+gemmes. Spørg gerne vaskeriets ejer, før du slår det til.
+
 ## Blueprints
 
 Integrationen lægger selv sine blueprints i

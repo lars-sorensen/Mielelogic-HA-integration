@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
@@ -22,6 +24,7 @@ from .api import (
 )
 from .const import (
     CONF_LAUNDRY,
+    CONF_LOCAL_PAGE,
     CONF_NEXT_MIN_MINUTES,
     CONF_NOTIFY_HORIZON_HOURS,
     CONF_NOTIFY_MIN_MINUTES,
@@ -36,6 +39,8 @@ from .const import (
     EVENT_WATCHDOG_EXPIRED,
     EVENT_WATCHDOG_FOUND,
     FAST_INTERVAL,
+    LOCAL_PAGE_BACKOFF,
+    LOCAL_PAGE_INTERVAL,
     MAX_ERROR_BACKOFF,
     NIGHT_HOURS,
     NIGHT_INTERVAL,
@@ -49,7 +54,10 @@ from .const import (
     WATCHDOG_MAX_DURATION,
     WATCHDOG_NIGHT_INTERVAL,
 )
+from .local_page import LocalPageClient, LocalPageError, LocalRuns
 from .logic import (
+    STATUS_IDLE,
+    STATUS_RUNNING,
     Machine,
     OwnershipTracker,
     Reservation,
@@ -71,6 +79,8 @@ class MieleLogicData:
     """Everything the entities read."""
 
     machines: dict[str, Machine] = field(default_factory=dict)
+    # Your running machines that MieleLogic's API leaves out.
+    extra_machines: dict[str, Machine] = field(default_factory=dict)
     mine: set[str] = field(default_factory=set)
     finish: dict[str, dt.datetime] = field(default_factory=dict)
     reservations: list[Reservation] = field(default_factory=list)
@@ -86,7 +96,8 @@ class MieleLogicData:
 
     @property
     def my_active(self) -> list[Machine]:
-        return [m for k, m in self.machines.items() if k in self.mine and m.active]
+        every = {**self.machines, **self.extra_machines}
+        return [m for k, m in every.items() if k in self.mine and m.active]
 
 
 type MieleLogicConfigEntry = ConfigEntry[MieleLogicCoordinator]
@@ -111,6 +122,19 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self.laundry = int(entry.data[CONF_LAUNDRY])
         self.tracker = OwnershipTracker()
         self._data = MieleLogicData()
+        # Machines as the API reports them, before the status page is added.
+        self._api_machines: dict[str, Machine] = {}
+        self._local: LocalPageClient | None = None
+        if entry.options.get(CONF_LOCAL_PAGE):
+            self._local = LocalPageClient(
+                async_create_clientsession(hass, cookie_jar=aiohttp.CookieJar()),
+                client,
+                self.laundry,
+            )
+        self.local_runs = LocalRuns()
+        self._local_next: dt.datetime | None = None
+        self.local_ok_at: dt.datetime | None = None
+        self.local_error: str | None = None
         self._last_planning: dt.datetime | None = None
         self._planning_dirty = True
         self._previous_notify: list[Window] | None = None
@@ -245,21 +269,29 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
                 self._states_ok_at = now
             else:
                 _LOGGER.debug("laundrystates gave no real answer: %s", states.get("ResultText"))
-            machines, fresh = merge_machine_states(data.machines, states, self.laundry)
+            machines, fresh = merge_machine_states(self._api_machines, states, self.laundry)
             if fresh:
                 data.states_updated = now
-            data.machines = machines
+            self._api_machines = machines
+            await self._async_update_local(now)
+            tracked, local_mine = self._with_local_runs(machines, now)
+            data.machines = {k: tracked[k] for k in machines}
+            data.extra_machines = {
+                k: m for k, m in tracked.items() if k not in machines and m.active
+            }
 
             # Payments are only needed while a run is not yet known to be yours.
             unknown_runs = [
-                m for k, m in machines.items() if m.active and not self.tracker.is_mine(k)
+                m
+                for k, m in tracked.items()
+                if m.active and k not in local_mine and not self.tracker.is_mine(k)
             ]
             payments = []
             if unknown_runs:
                 tx = await self.client.async_get_transactions(now - PAYMENT_LOOKBACK, now)
                 payments = parse_payments(tx, tz)
 
-            finished = self.tracker.update(machines, payments, now)
+            finished = self.tracker.update(tracked, payments, now, local_mine)
 
             if (
                 self._planning_dirty
@@ -286,12 +318,12 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
 
         self._errors = 0
         self.last_error = None
-        data.mine = {k for k in machines if self.tracker.is_mine(k)}
+        data.mine = {k for k in tracked if self.tracker.is_mine(k)}
         data.finish = {
             k: t for k in data.mine if (t := self.tracker.finish_time(k)) is not None
         }
         for key in finished:
-            machine = machines[key]
+            machine = tracked[key]
             self.hass.bus.async_fire(
                 EVENT_LAUNDRY_FINISHED,
                 {
@@ -303,6 +335,57 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             )
         self.update_interval = self._next_interval(now)
         return data
+
+    # -------------------------------------------------------- status page
+
+    def _in_reservation(self, now: dt.datetime) -> bool:
+        return any(r.start <= now < r.end for r in self._data.reservations)
+
+    async def _async_update_local(self, now: dt.datetime) -> None:
+        """Read the laundry's own page, only while you may be washing.
+
+        A failure here never fails the update: the API data still stands.
+        """
+        if self._local is None or not (self._in_reservation(now) or self.local_runs):
+            return
+        if self._local_next is not None and now < self._local_next:
+            return
+        try:
+            status = await self._local.async_get_status()
+        except LocalPageError as err:
+            self._local_next = now + LOCAL_PAGE_BACKOFF
+            if self.local_error is None:
+                _LOGGER.warning("Could not read the laundry's status page: %s", err)
+            self.local_error = str(err)
+            return
+        # A little slack, so polling every minute hits every second poll.
+        self._local_next = now + LOCAL_PAGE_INTERVAL - dt.timedelta(seconds=10)
+        self.local_error = None
+        self.local_ok_at = now
+        self.local_runs.update(status, now)
+
+    def _with_local_runs(
+        self, machines: dict[str, Machine], now: dt.datetime
+    ) -> tuple[dict[str, Machine], set[str]]:
+        """Machines with your runs from the status page put in, and their keys."""
+        tracked = dict(machines)
+        # A machine only the page knows is idle again once it is gone from there.
+        for key, machine in self._data.extra_machines.items():
+            if key not in tracked:
+                tracked[key] = replace(machine, status=STATUS_IDLE, remaining=None)
+        mine: set[str] = set()
+        for run in self.local_runs.current(now):
+            key = f"{self.laundry}_{run.number}"
+            known = tracked.get(key)
+            if known is None:
+                known = Machine(
+                    laundry=self.laundry, number=run.number, name=run.name, kind=run.kind,
+                    status=STATUS_RUNNING, remaining=None, reserved_until=None,
+                    text1="", text2="", color=None, symbol=None,
+                )
+            tracked[key] = replace(known, status=STATUS_RUNNING, remaining=run.remaining)
+            mine.add(key)
+        return tracked, mine
 
     async def _async_refresh_planning(self, now: dt.datetime, tz: dt.tzinfo) -> None:
         data = self._data

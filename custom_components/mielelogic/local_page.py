@@ -1,0 +1,259 @@
+"""Read time left from the laundry's own status page (optional).
+
+MieleLogic's API only says "Reserved until ..." for a machine that runs during a
+reservation. The computer in the laundry still knows the time left, and
+MieleLogic hands out a sign-in link to its page with the account details.
+
+Only GET requests to that one page are made. Runs that were not paid with the
+account's own card are dropped while parsing, and neither the link (it holds a
+session code) nor any card number is logged or stored.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from html.parser import HTMLParser
+from typing import Any
+from urllib.parse import urljoin, urlsplit
+
+import aiohttp
+
+from .api import MieleLogicClient, MieleLogicError
+
+LOCAL_TIMEOUT = 20
+# The only links that are ever followed: the status page of a unit.
+_STATUS_LINK_RE = re.compile(r"^/fwd/\d{1,3}(?:\.\d{1,3}){3}/?(?:\?CP=1)?$")
+_REMAINING_RE = re.compile(r"(?:Resttid|Time left)\s*:?\s*(\d+)\s*min", re.IGNORECASE)
+_CARD_RE = re.compile(r"-\s*(\d+)")
+_BUSY_RE = re.compile(r"\b(?:optaget|busy|in use)\b", re.IGNORECASE)
+
+
+class LocalPageError(Exception):
+    """The status page could not be read. Never contains the link."""
+
+
+@dataclass(frozen=True)
+class LocalRun:
+    """One of your own machines running, as the laundry's computer sees it."""
+
+    number: int
+    name: str
+    kind: str
+    remaining: int
+
+
+@dataclass(frozen=True)
+class LocalStatus:
+    """What one look at the page said."""
+
+    mine: dict[int, LocalRun]
+    # In use, but without time left: may be yours, so don't call it finished.
+    unclear: frozenset[int]
+
+
+class _TableParser(HTMLParser):
+    """Collects table rows as (text, title) cells; the page leaves out </td>."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[list[tuple[str, str]]] = []
+        self.links: list[str] = []
+        self._row: list[tuple[str, str]] | None = None
+        self._cell: list[str] | None = None
+        self._title = ""
+
+    def _end_cell(self) -> None:
+        if self._cell is not None and self._row is not None:
+            self._row.append((" ".join("".join(self._cell).split()), self._title))
+        self._cell = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "tr":
+            self._end_cell()
+            self._row = []
+            self.rows.append(self._row)
+        elif tag in ("td", "th"):
+            self._end_cell()
+            if self._row is not None:
+                self._cell = []
+                self._title = values.get("title") or ""
+        elif tag == "a" and values.get("href"):
+            self.links.append(values["href"] or "")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("td", "th", "tr", "table"):
+            self._end_cell()
+        if tag in ("tr", "table"):
+            self._row = None
+
+    def handle_data(self, data: str) -> None:
+        if self._cell is not None:
+            self._cell.append(data)
+
+
+def _parse(html: str) -> _TableParser:
+    parser = _TableParser()
+    parser.feed(html)
+    parser.close()
+    return parser
+
+
+def parse_status(html: str, laundry: int, cards: Iterable[str]) -> LocalStatus | None:
+    """Your runs from the page's machine table; None if there is no such table."""
+    own = {str(c).strip() for c in cards if c}
+    columns: dict[str, int] | None = None
+    mine: dict[int, LocalRun] = {}
+    unclear: set[int] = set()
+    for row in _parse(html).rows:
+        texts = [text for text, _ in row]
+        if {"Nr:", "SerieNr:", "Status:"} <= set(texts):
+            columns = {text: i for i, text in enumerate(texts) if text}
+            continue
+        if columns is None or len(row) <= columns["Status:"]:
+            continue
+        number, serial = texts[columns["Nr:"]], texts[columns["SerieNr:"]]
+        if not number.isdigit() or serial != str(laundry):
+            continue
+        status, title = row[columns["Status:"]]
+        remaining = _REMAINING_RE.search(title)
+        if remaining is None:
+            if _BUSY_RE.search(status):
+                unclear.add(int(number))
+            continue
+        card = _CARD_RE.search(title, remaining.end())
+        if card is None or card.group(1) not in own:
+            continue
+        model = texts[columns["Tekst:"]] if "Tekst:" in columns else ""
+        group = texts[columns["Gruppe:"]] if "Gruppe:" in columns else ""
+        kind = {"PWM": "washer", "PDR": "dryer"}.get(model[:3], "other")
+        mine[int(number)] = LocalRun(
+            number=int(number),
+            name=group or ("Tørretumbler" if kind == "dryer" else "Maskine"),
+            kind=kind,
+            remaining=int(remaining.group(1)),
+        )
+    return LocalStatus(mine, frozenset(unclear)) if columns else None
+
+
+def status_links(html: str, base: str) -> list[str]:
+    """Links on the page that lead to a unit's status page on the same host."""
+    host = urlsplit(base).netloc
+    found: list[str] = []
+    for link in _parse(html).links:
+        url = urljoin(base, link)
+        parts = urlsplit(url)
+        path = parts.path + (f"?{parts.query}" if parts.query else "")
+        if parts.netloc == host and _STATUS_LINK_RE.match(path) and url not in found:
+            found.append(url)
+    return found
+
+
+class LocalPageClient:
+    """Signs in with the account's own link and re-reads the status page.
+
+    ``session`` must have a cookie jar of its own.
+    """
+
+    def __init__(
+        self, session: aiohttp.ClientSession, client: MieleLogicClient, laundry: int
+    ) -> None:
+        self._session = session
+        self._client = client
+        self._laundry = laundry
+        self._page: str | None = None
+        self._cards: list[str] = []
+
+    async def async_get_status(self) -> LocalStatus:
+        """Read the page, signing in again when the old session has ended."""
+        if self._page is not None:
+            html, _ = await self._get(self._page)
+            status = parse_status(html, self._laundry, self._cards)
+            if status is not None:
+                return status
+            self._page = None
+        return await self._sign_in()
+
+    async def _sign_in(self) -> LocalStatus:
+        try:
+            details = await self._client.async_get_details()
+        except MieleLogicError as err:
+            raise LocalPageError("could not fetch the sign-in link") from err
+        self._cards = [
+            str(card["CardContent"])
+            for card in details.get("Cards") or []
+            if isinstance(card, dict) and card.get("CardContent")
+        ]
+        link = self._sign_in_link(details)
+        if link is None:
+            raise LocalPageError("the account has no link to the laundry's page")
+        html, url = await self._get(link)
+        status = parse_status(html, self._laundry, self._cards)
+        if status is None:
+            for candidate in status_links(html, url)[:2]:
+                html, url = await self._get(candidate)
+                status = parse_status(html, self._laundry, self._cards)
+                if status is not None:
+                    break
+        if status is None:
+            raise LocalPageError("found no machine table after signing in")
+        # Without a session code in it, the address can be read again.
+        self._page = url if "session=" not in url else None
+        return status
+
+    def _sign_in_link(self, details: dict[str, Any]) -> str | None:
+        for item in details.get("AccessibleLaundries") or []:
+            if isinstance(item, dict) and str(item.get("LaundryNumber")) == str(self._laundry):
+                link = item.get("LocalSignInUrl")
+                if isinstance(link, str) and urlsplit(link).scheme in ("http", "https"):
+                    return link
+        return None
+
+    async def _get(self, url: str) -> tuple[str, str]:
+        try:
+            async with self._session.get(
+                url, timeout=aiohttp.ClientTimeout(total=LOCAL_TIMEOUT)
+            ) as resp:
+                if resp.status != 200:
+                    raise LocalPageError(f"the page returned {resp.status}")
+                return await resp.text(encoding="iso-8859-1"), str(resp.url)
+        except (TimeoutError, aiohttp.ClientError) as err:
+            # aiohttp puts the address in its messages; keep only the type.
+            raise LocalPageError(type(err).__name__) from None
+
+
+class LocalRuns:
+    """Remembers your runs between looks at the page."""
+
+    # How long after its expected end a run is kept when the page can't be read.
+    GRACE = dt.timedelta(minutes=5)
+
+    def __init__(self) -> None:
+        self._runs: dict[int, tuple[LocalRun, dt.datetime]] = {}
+
+    def __bool__(self) -> bool:
+        return bool(self._runs)
+
+    def update(self, status: LocalStatus, now: dt.datetime) -> None:
+        kept = {n: v for n, v in self._runs.items() if n in status.unclear}
+        self._runs = {**kept, **{n: (run, now) for n, run in status.mine.items()}}
+
+    def current(self, now: dt.datetime) -> list[LocalRun]:
+        """Runs with their time left as of now; long overdue ones are dropped."""
+        self._runs = {
+            n: (run, at)
+            for n, (run, at) in self._runs.items()
+            if now <= at + dt.timedelta(minutes=run.remaining) + self.GRACE
+        }
+        return [
+            LocalRun(
+                run.number,
+                run.name,
+                run.kind,
+                max(0, run.remaining - int((now - at).total_seconds() // 60)),
+            )
+            for run, at in self._runs.values()
+        ]

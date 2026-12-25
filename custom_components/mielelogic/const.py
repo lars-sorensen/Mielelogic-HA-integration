@@ -12,6 +12,7 @@ CONF_SCAN_MINUTES = "scan_minutes"
 CONF_NOTIFY_MIN_MINUTES = "notify_min_minutes"
 CONF_NOTIFY_HORIZON_HOURS = "notify_horizon_hours"
 CONF_NEXT_MIN_MINUTES = "next_available_min_minutes"
+CONF_LOCAL_PAGE = "local_page"
 
 DEFAULT_SCAN_MINUTES = 5
 DEFAULT_NOTIFY_MIN_MINUTES = 72  # 1.2 hours
@@ -26,6 +27,10 @@ FAST_INTERVAL = timedelta(minutes=1)
 NIGHT_INTERVAL = timedelta(minutes=15)
 NIGHT_HOURS = range(6)
 SOON_RESERVATION = timedelta(minutes=20)
+# The laundry's own status page: read it this often during your reservation, and
+# leave it alone for a while when it fails.
+LOCAL_PAGE_INTERVAL = timedelta(minutes=2)
+LOCAL_PAGE_BACKOFF = timedelta(minutes=10)
 # Timetable and reservations change rarely; fetch them at most this often.
 PLANNING_REFRESH = timedelta(minutes=4, seconds=30)
 # How far back to read your payments when looking for your runs.
