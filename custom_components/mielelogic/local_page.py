@@ -12,9 +12,10 @@ session code) nor any card number is logged or stored.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -35,6 +36,10 @@ class LocalPageError(Exception):
     """The status page could not be read. Never contains the link."""
 
 
+class LocalPageRefused(LocalPageError):
+    """The page answered, but not with OK (for one, when the session has ended)."""
+
+
 @dataclass(frozen=True)
 class LocalRun:
     """One of your own machines running, as the laundry's computer sees it."""
@@ -52,6 +57,8 @@ class LocalStatus:
     mine: dict[int, LocalRun]
     # In use, but without time left: may be yours, so don't call it finished.
     unclear: frozenset[int]
+    # Not in use.
+    idle: frozenset[int] = frozenset()
 
 
 class _TableParser(HTMLParser):
@@ -108,6 +115,7 @@ def parse_status(html: str, laundry: int, cards: Iterable[str]) -> LocalStatus |
     columns: dict[str, int] | None = None
     mine: dict[int, LocalRun] = {}
     unclear: set[int] = set()
+    idle: set[int] = set()
     for row in _parse(html).rows:
         texts = [text for text, _ in row]
         if {"Nr:", "SerieNr:", "Status:"} <= set(texts):
@@ -121,8 +129,7 @@ def parse_status(html: str, laundry: int, cards: Iterable[str]) -> LocalStatus |
         status, title = row[columns["Status:"]]
         remaining = _REMAINING_RE.search(title)
         if remaining is None:
-            if _BUSY_RE.search(status):
-                unclear.add(int(number))
+            (unclear if _BUSY_RE.search(status) else idle).add(int(number))
             continue
         card = _CARD_RE.search(title, remaining.end())
         if card is None or card.group(1) not in own:
@@ -136,7 +143,7 @@ def parse_status(html: str, laundry: int, cards: Iterable[str]) -> LocalStatus |
             kind=kind,
             remaining=int(remaining.group(1)),
         )
-    return LocalStatus(mine, frozenset(unclear)) if columns else None
+    return LocalStatus(mine, frozenset(unclear), frozenset(idle)) if columns else None
 
 
 def status_links(html: str, base: str) -> list[str]:
@@ -179,11 +186,16 @@ class LocalPageClient:
     async def async_get_status(self) -> LocalStatus:
         """Read the page, signing in again when the old session has ended."""
         if self._page is not None:
-            html, _ = await self._get(self._page, "status page")
-            status = parse_status(html, self._laundry, self._cards)
+            page, self._page = self._page, None
+            try:
+                html, _ = await self._get(page, "status page")
+            except LocalPageRefused:
+                status = None
+            else:
+                status = parse_status(html, self._laundry, self._cards)
             if status is not None:
+                self._page = page
                 return status
-            self._page = None
         return await self._sign_in()
 
     async def _sign_in(self) -> LocalStatus:
@@ -228,7 +240,7 @@ class LocalPageClient:
             ) as resp:
                 if resp.status != 200:
                     moved = " after a redirect" if resp.url.path != urlsplit(url).path else ""
-                    raise LocalPageError(f"{step} returned {resp.status}{moved}")
+                    raise LocalPageRefused(f"{step} returned {resp.status}{moved}")
                 return await resp.text(encoding="iso-8859-1"), str(resp.url)
         except (TimeoutError, aiohttp.ClientError) as err:
             # aiohttp puts the address in its messages; keep only the type.
@@ -238,32 +250,34 @@ class LocalPageClient:
 class LocalRuns:
     """Remembers your runs between looks at the page."""
 
-    # How long after its expected end a run is kept when the page can't be read.
+    # How long after its expected end a run is kept when the page can't be read,
+    # and when the page still says "in use" but not for how long.
     GRACE = dt.timedelta(minutes=5)
+    GRACE_IN_USE = dt.timedelta(minutes=30)
 
     def __init__(self) -> None:
-        self._runs: dict[int, tuple[LocalRun, dt.datetime]] = {}
+        # number -> (run, expected end, kept until)
+        self._runs: dict[int, tuple[LocalRun, dt.datetime, dt.datetime]] = {}
 
     def __bool__(self) -> bool:
         return bool(self._runs)
 
     def update(self, status: LocalStatus, now: dt.datetime) -> None:
-        kept = {n: v for n, v in self._runs.items() if n in status.unclear}
-        self._runs = {**kept, **{n: (run, now) for n, run in status.mine.items()}}
+        """Take in a successful look at the page; runs it no longer has are over."""
+        runs = {
+            n: (run, end, end + self.GRACE_IN_USE)
+            for n, (run, end, _) in self._runs.items()
+            if n in status.unclear
+        }
+        for number, run in status.mine.items():
+            end = now + dt.timedelta(minutes=run.remaining)
+            runs[number] = (run, end, end + self.GRACE)
+        self._runs = runs
 
     def current(self, now: dt.datetime) -> list[LocalRun]:
         """Runs with their time left as of now; long overdue ones are dropped."""
-        self._runs = {
-            n: (run, at)
-            for n, (run, at) in self._runs.items()
-            if now <= at + dt.timedelta(minutes=run.remaining) + self.GRACE
-        }
+        self._runs = {n: v for n, v in self._runs.items() if now <= v[2]}
         return [
-            LocalRun(
-                run.number,
-                run.name,
-                run.kind,
-                max(0, run.remaining - int((now - at).total_seconds() // 60)),
-            )
-            for run, at in self._runs.values()
+            replace(run, remaining=max(0, math.ceil((end - now).total_seconds() / 60)))
+            for run, end, _ in self._runs.values()
         ]

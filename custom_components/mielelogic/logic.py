@@ -258,10 +258,12 @@ class OwnershipTracker:
         payments: Iterable[Payment],
         now: dt.datetime,
         known_mine: Collection[str] = (),
+        ended: Collection[str] = (),
     ) -> list[str]:
         """Update state. Returns keys of runs of yours that just finished.
 
         known_mine are running machines known to be yours without a payment.
+        ended are machines known for sure to have stopped.
         """
         payments = list(payments)
         finished: list[str] = []
@@ -278,6 +280,16 @@ class OwnershipTracker:
                     self.owned.add(key)
                 self._update_finish(key, machine, now)
             elif key in self.run_start:
+                finish = self.finish.get(key)
+                if (
+                    machine.status == STATUS_RESERVED
+                    and key in self.owned
+                    and key not in ended
+                    and finish is not None
+                    and now < finish
+                ):
+                    # A reservation began and hides the time left; the wash goes on.
+                    continue
                 if key in self.owned and machine.status in (STATUS_IDLE, STATUS_RESERVED):
                     finished.append(key)
                 self.run_start.pop(key, None)

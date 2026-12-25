@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -48,6 +48,7 @@ from .const import (
     LOCAL_PAGE_PAYMENT_AGE,
     LOCAL_PAGE_START_SLACK,
     MAX_ERROR_BACKOFF,
+    NEW_RUN_JUMP,
     NIGHT_HOURS,
     NIGHT_INTERVAL,
     PAYMENT_LOOKBACK,
@@ -105,7 +106,7 @@ class MieleLogicData:
     @property
     def my_active(self) -> list[Machine]:
         every = {**self.machines, **self.extra_machines}
-        return [m for k, m in every.items() if k in self.mine and m.active]
+        return [m for k, m in every.items() if k in self.mine]
 
 
 type MieleLogicConfigEntry = ConfigEntry[MieleLogicCoordinator]
@@ -140,7 +141,11 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
                 self.laundry,
             )
         self.local_runs = LocalRuns()
+        self._local_idle: set[str] = set()
         self._local_next: dt.datetime | None = None
+        # All machines as last followed, with the names the messages use.
+        self._tracked: dict[str, Machine] = {}
+        self._run_names: dict[str, tuple[str, str]] = {}
         # Fewest minutes left announced so far for each of your running machines.
         self._announced: dict[str, int] = {}
         self.payments: list[Payment] = []
@@ -278,7 +283,13 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         tz = dt_util.get_default_time_zone()
         data = self._data
         try:
-            states = await self.client.async_get_laundry_states(self.laundry)
+            try:
+                states = await self.client.async_get_laundry_states(self.laundry)
+            except MieleLogicConnectionError:
+                if data.mine or self.local_runs:
+                    # MieleLogic is down, but your wash goes on.
+                    await self._async_follow_runs(now, tz, set(self._api_machines))
+                raise
             if states.get("ResultOK", True) is not False and states.get("ResultText") != "Push":
                 self._states_ok_at = now
             else:
@@ -286,32 +297,20 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             machines, fresh = merge_machine_states(self._api_machines, states, self.laundry)
             if fresh:
                 data.states_updated = now
+            # Machines this answer left out still have their old text and time left.
+            old = {k for k, m in machines.items() if m is self._api_machines.get(k)}
             self._api_machines = machines
             if self._local is not None and (
                 self._payments_at is None or now - self._payments_at >= PAYMENT_REFRESH
             ):
                 try:
                     await self._async_refresh_payments(now, tz)
+                except MieleLogicRateLimitError:
+                    raise
                 except MieleLogicConnectionError as err:
                     # Only needed for the status page; keep the rest going.
                     _LOGGER.debug("Could not read payments: %s", err)
-            await self._async_update_local(now)
-            tracked, local_mine = self._with_local_runs(machines, now)
-            data.machines = {k: tracked[k] for k in machines}
-            data.extra_machines = {
-                k: m for k, m in tracked.items() if k not in machines and m.active
-            }
-
-            # Payments are only needed while a run is not yet known to be yours.
-            unknown_runs = [
-                m
-                for k, m in tracked.items()
-                if m.active and k not in local_mine and not self.tracker.is_mine(k)
-            ]
-            if unknown_runs and self._payments_at != now:
-                await self._async_refresh_payments(now, tz)
-
-            finished = self.tracker.update(tracked, self.payments, now, local_mine)
+            finished = await self._async_follow_runs(now, tz, old, read_payments=True)
 
             if (
                 self._planning_dirty
@@ -332,48 +331,95 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         except MieleLogicError as err:
             self.last_error = str(err) or type(err).__name__
             self._errors += 1
-            backoff = min(self._normal_interval(self.config_entry) * self._errors, MAX_ERROR_BACKOFF)
-            self.update_interval = backoff
+            normal = self._normal_interval(self.config_entry)
+            # Keep an eye on a wash of yours; otherwise ask less and less.
+            self.update_interval = (
+                normal if data.mine else min(normal * self._errors, MAX_ERROR_BACKOFF)
+            )
             raise UpdateFailed(str(err)) from err
 
         self._errors = 0
         self.last_error = None
+        self.update_interval = self._next_interval(now)
+        return data
+
+    # ----------------------------------------------------------- your runs
+
+    async def _async_follow_runs(
+        self, now: dt.datetime, tz: dt.tzinfo, old: set[str], *, read_payments: bool = False
+    ) -> list[str]:
+        """Find your runs and their end, and announce it. Returns those now over.
+
+        old are machines whose API state is not from right now.
+        """
+        data = self._data
+        await self._async_update_local(now)
+        tracked, local_mine = self._with_local_runs(self._api_machines, old, now)
+        data.machines = {k: tracked[k] for k in self._api_machines}
+        data.extra_machines = {
+            k: m for k, m in tracked.items() if k not in self._api_machines and m.active
+        }
+
+        # Payments are only needed while a run is not yet known to be yours.
+        unknown_runs = [
+            k
+            for k, m in tracked.items()
+            if m.active and k not in local_mine and not self.tracker.is_mine(k)
+        ]
+        if read_payments and unknown_runs and self._payments_at != now:
+            await self._async_refresh_payments(now, tz)
+
+        finished = self.tracker.update(
+            {
+                # An old "27 min" would push the finish time on at every poll.
+                k: replace(m, remaining=None) if k in old and k not in local_mine else m
+                for k, m in tracked.items()
+            },
+            self.payments,
+            now,
+            known_mine=local_mine,
+            # A look at the page right now settles what is still running.
+            ended=self._local_idle if self.local_ok_at == now else (),
+        )
         data.mine = {k for k in tracked if self.tracker.is_mine(k)}
         data.finish = {
             k: t for k in data.mine if (t := self.tracker.finish_time(k)) is not None
         }
-        self._fire_soon(tracked, now)
+        self._tracked = tracked
+        self._fire_soon(now)
         for key in finished:
-            machine = tracked[key]
-            self.hass.bus.async_fire(
-                EVENT_LAUNDRY_FINISHED,
-                {
-                    "machine": machine.number,
-                    "machine_name": machine.name,
-                    "type": machine.kind,
-                    "laundry": self.laundry,
-                },
-            )
-        self.update_interval = self._next_interval(now)
-        return data
+            self.hass.bus.async_fire(EVENT_LAUNDRY_FINISHED, self._run_info(key))
+        return finished
 
-    def _fire_soon(self, machines: dict[str, Machine], now: dt.datetime) -> None:
+    def _run_info(self, key: str) -> dict[str, Any]:
+        machine = self._tracked[key]
+        name, kind = self._run_names.get(key, (machine.name, machine.kind))
+        return {
+            "machine": machine.number,
+            "machine_name": name,
+            "type": kind,
+            "laundry": self.laundry,
+        }
+
+    @callback
+    def async_tick(self, _: dt.datetime) -> None:
+        """Every minute: announce from the known finish time, whatever polling does."""
+        if self._data.finish:
+            self._fire_soon(dt_util.now())
+
+    def _fire_soon(self, now: dt.datetime) -> None:
         """Announce every whole minute left once per run, also ones a poll skipped."""
         finish = self._data.finish
         self._announced = {k: v for k, v in self._announced.items() if k in finish}
         for key, when in finish.items():
             left = max(1, math.ceil((when - now).total_seconds() / 60))
             before = self._announced.get(key, SOON_MINUTES + 1)
+            if left > before + NEW_RUN_JUMP:
+                before = SOON_MINUTES + 1
             for minutes in range(before - 1, left - 1, -1):
                 self.hass.bus.async_fire(
                     EVENT_LAUNDRY_SOON,
-                    {
-                        "machine": machines[key].number,
-                        "machine_name": machines[key].name,
-                        "laundry": self.laundry,
-                        "minutes_left": minutes,
-                        "finish": when.isoformat(),
-                    },
+                    {**self._run_info(key), "minutes_left": minutes, "finish": when.isoformat()},
                 )
             self._announced[key] = min(before, left)
 
@@ -404,15 +450,18 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             return
         try:
             status = await self._local.async_get_status()
-        except LocalPageError as err:
+        except Exception as err:  # noqa: BLE001 - an odd page must not stop the rest
             self._local_next = now + LOCAL_PAGE_BACKOFF
+            # Other errors may quote the address, which holds a session code.
+            text = str(err) if isinstance(err, LocalPageError) else type(err).__name__
             if self.local_error is None:
-                _LOGGER.warning("Could not read the laundry's status page: %s", err)
-            self.local_error = str(err)
+                _LOGGER.warning("Could not read the laundry's status page: %s", text)
+            self.local_error = text
             return
         self.local_error = None
         self.local_ok_at = now
         self.local_runs.update(status, now)
+        self._local_idle = {f"{self.laundry}_{n}" for n in status.idle}
         left = min((run.remaining for run in self.local_runs.current(now)), default=0)
         wait = dt.timedelta(minutes=left / 2)
         wait = min(max(wait, LOCAL_PAGE_MIN_INTERVAL), LOCAL_PAGE_MAX_INTERVAL)
@@ -422,7 +471,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             self._payments_done = now - LOCAL_PAGE_START_SLACK
 
     def _with_local_runs(
-        self, machines: dict[str, Machine], now: dt.datetime
+        self, machines: dict[str, Machine], old: set[str], now: dt.datetime
     ) -> tuple[dict[str, Machine], set[str]]:
         """Machines with your runs from the status page put in, and their keys."""
         tracked = dict(machines)
@@ -431,17 +480,24 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             if key not in tracked:
                 tracked[key] = replace(machine, status=STATUS_IDLE, remaining=None)
         mine: set[str] = set()
+        spelling = {"".join(m.name.split()).casefold(): m.name for m in machines.values()}
         for run in self.local_runs.current(now):
             key = f"{self.laundry}_{run.number}"
             known = tracked.get(key)
             if known is None:
+                name = spelling.get("".join(run.name.split()).casefold(), run.name)
                 known = Machine(
-                    laundry=self.laundry, number=run.number, name=run.name, kind=run.kind,
+                    laundry=self.laundry, number=run.number, name=name, kind=run.kind,
                     status=STATUS_RUNNING, remaining=None, reserved_until=None,
                     text1="", text2="", color=None, symbol=None,
                 )
-            tracked[key] = replace(known, status=STATUS_RUNNING, remaining=run.remaining)
+            # The API can have a dryer down as a washer; the message should not.
+            is_dryer = run.kind == "dryer"
+            self._run_names[key] = (run.name, run.kind) if is_dryer else (known.name, known.kind)
             mine.add(key)
+            if key not in old and known.status == STATUS_RUNNING and known.remaining is not None:
+                continue  # the API shows the time left itself, from right now
+            tracked[key] = replace(known, status=STATUS_RUNNING, remaining=run.remaining)
         return tracked, mine
 
     async def _async_refresh_planning(self, now: dt.datetime, tz: dt.tzinfo) -> None:

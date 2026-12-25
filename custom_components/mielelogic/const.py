@@ -35,7 +35,7 @@ LOCAL_PAGE_BACKOFF = timedelta(minutes=10)
 # You wash after a payment of yours this recent,
 # until the wash is seen to be over. It gets a few minutes to show up first.
 LOCAL_PAGE_PAYMENT_AGE = timedelta(minutes=90)
-LOCAL_PAGE_START_SLACK = timedelta(minutes=10)
+LOCAL_PAGE_START_SLACK = timedelta(minutes=15)
 PAYMENT_REFRESH = timedelta(minutes=4, seconds=30)
 # Timetable and reservations change rarely; fetch them at most this often.
 PLANNING_REFRESH = timedelta(minutes=4, seconds=30)
@@ -54,6 +54,8 @@ EVENT_FREE_WINDOW = f"{DOMAIN}_free_window"
 # automation can pick its minute with plain event_data.
 EVENT_LAUNDRY_SOON = f"{DOMAIN}_laundry_soon"
 SOON_MINUTES = 30
+# A finish time that moves this much later is a new wash on the same machine.
+NEW_RUN_JUMP = 10
 EVENT_LAUNDRY_FINISHED = f"{DOMAIN}_laundry_finished"
 EVENT_WATCHDOG_FOUND = f"{DOMAIN}_watchdog_found"
 EVENT_WATCHDOG_EXPIRED = f"{DOMAIN}_watchdog_expired"
