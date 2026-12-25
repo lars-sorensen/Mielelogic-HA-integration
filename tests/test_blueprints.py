@@ -1,13 +1,24 @@
 """The bundled blueprints render to valid automation configs."""
 
+import shutil
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.automation.config import PLATFORM_SCHEMA
 from homeassistant.components.blueprint.models import Blueprint, BlueprintInputs
 from homeassistant.components.blueprint.schemas import BLUEPRINT_SCHEMA
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
 from homeassistant.util.yaml import load_yaml
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
 
 BLUEPRINTS = Path(__file__).parent.parent / "custom_components" / "mielelogic" / "blueprints"
 
@@ -31,3 +42,66 @@ async def test_blueprint_renders_valid_automation(hass: HomeAssistant, name: str
     )
     config = BlueprintInputs(blueprint, {"use_blueprint": {"path": "x", "input": inputs}}).async_substitute()
     PLATFORM_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    ("name", "sensor_input", "minutes_before", "title"),
+    [
+        ("reservation_reminder", "reservation_sensor", 15, "⏰ Vasketid om lidt"),
+        ("laundry_done", "finish_sensor", 5, "🧺 Snart færdig"),
+    ],
+)
+async def test_time_based_blueprint_notifies(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    name: str,
+    sensor_input: str,
+    minutes_before: int,
+    title: str,
+) -> None:
+    """The message is sent once, minutes_before the time in the sensor."""
+    target = Path(hass.config.path("blueprints", "automation", "mielelogic"))
+    await hass.async_add_executor_job(
+        lambda: (
+            target.mkdir(parents=True, exist_ok=True),
+            shutil.copy(BLUEPRINTS / f"{name}.yaml", target),
+        )
+    )
+    entry = MockConfigEntry(domain="mobile_app")
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("mobile_app", "phone")}, name="My Phone"
+    )
+    calls = async_mock_service(hass, "notify", "mobile_app_my_phone")
+
+    freezer.move_to("2026-12-25 10:00:00+00:00")
+    start = dt_util.utcnow() + timedelta(hours=1)
+    hass.states.async_set("sensor.x", start.isoformat(), {"machine": 4, "name": "Stor vask"})
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "use_blueprint": {
+                    "path": f"mielelogic/{name}.yaml",
+                    "input": {
+                        "notify_device": [device.id],
+                        sensor_input: "sensor.x",
+                        "minutes_before": minutes_before,
+                    },
+                }
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    freezer.move_to(start - timedelta(minutes=minutes_before + 1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    assert not calls
+
+    for left in (minutes_before, minutes_before - 1):
+        freezer.move_to(start - timedelta(minutes=left))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert [call.data["title"] for call in calls] == [title]
