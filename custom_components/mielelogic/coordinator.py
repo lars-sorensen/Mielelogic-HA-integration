@@ -78,6 +78,7 @@ from .local_page import (
 )
 from .logic import (
     FINISH_JITTER,
+    STATUS_CLOSED,
     STATUS_IDLE,
     STATUS_RESERVED,
     STATUS_RUNNING,
@@ -558,7 +559,9 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             key = f"{self.laundry}_{number}"
             if key in self._api_machines:
                 continue
-            label = {STATUS_IDLE: "Idle", STATUS_RESERVED: "Reserved"}.get(seen.status, "")
+            label = {
+                STATUS_IDLE: "Idle", STATUS_RESERVED: "Reserved", STATUS_CLOSED: "Closed",
+            }.get(seen.status, "")
             machines[key] = Machine(
                 laundry=self.laundry, number=number,
                 name=spelling.get("".join(seen.name.split()).casefold(), seen.name),

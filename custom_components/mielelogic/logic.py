@@ -41,6 +41,8 @@ _MINUTES_RE = re.compile(r"(\d+)\s*min", re.IGNORECASE)
 _BARE_NUMBER_RE = re.compile(r"^\s*(\d+)\s*$")
 _CLOCK_RE = re.compile(r"(\d{1,2})[:.](\d{2})")
 _RESERVED_RE = re.compile(r"reserv", re.IGNORECASE)
+# "Closed until 7:00", but not "Closing 21:00", which is still open.
+CLOSED_RE = re.compile(r"\s*(?:closed|lukket|stengt)\b", re.IGNORECASE)
 _IDLE_RE = re.compile(r"\b(ledig|idle|available|fri)\b", re.IGNORECASE)
 _RUNNING_HINT_RE = re.compile(r"time left|resttid|tid tilbage|remaining", re.IGNORECASE)
 
@@ -101,6 +103,8 @@ def parse_remaining(text1: str, text2: str) -> int | None:
 def machine_status(color: int | None, text1: str, text2: str) -> str:
     """Decide status: color code first, text as detail and fallback."""
     text = f"{text1} {text2}"
+    if color == 2 and CLOSED_RE.match(text):
+        return STATUS_CLOSED  # a closed laundry has the color of a machine in use
     if color in _COLOR_STATUS:
         return _COLOR_STATUS[color]
     if _RESERVED_RE.search(text):
@@ -109,6 +113,8 @@ def machine_status(color: int | None, text1: str, text2: str) -> str:
         return STATUS_RUNNING
     if color == 2:
         return STATUS_BUSY
+    if CLOSED_RE.match(text):
+        return STATUS_CLOSED
     if _IDLE_RE.search(text):
         return STATUS_IDLE
     return STATUS_UNKNOWN
@@ -311,15 +317,17 @@ class OwnershipTracker:
             elif key in self.run_start:
                 finish = self.finish.get(key)
                 if (
-                    machine.status == STATUS_RESERVED
+                    machine.status in (STATUS_RESERVED, STATUS_CLOSED)
                     and key in self.owned
                     and key not in ended
                     and finish is not None
                     and now < finish
                 ):
-                    # A reservation began and hides the time left; the wash goes on.
+                    # A reservation or closing time hides the time left; the wash goes on.
                     continue
-                if key in self.owned and machine.status in (STATUS_IDLE, STATUS_RESERVED):
+                if key in self.owned and machine.status in (
+                    STATUS_IDLE, STATUS_RESERVED, STATUS_CLOSED
+                ):
                     finished.append(key)
                 self._forget(key)
             self.last_status[key] = machine.status
