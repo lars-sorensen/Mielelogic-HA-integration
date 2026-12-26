@@ -55,6 +55,10 @@ def test_status_prefers_color():
     assert parse_machine(raw(1, 2, "Reserved until", "20:08"), LAUNDRY).status == "reserved"
     assert parse_machine(raw(1, 2, "Optaget", ""), LAUNDRY).status == "busy"
     assert parse_machine(raw(1, 0, "Lukket", ""), LAUNDRY).status == "closed"
+    # Seen live at night: closed, with the color of a machine in use.
+    assert parse_machine(raw(1, 2, "Closed until", "7:00"), LAUNDRY).status == "closed"
+    assert not parse_machine(raw(1, 2, "Closed until tomorrow ", "7:00"), LAUNDRY).active
+    assert parse_machine(raw(1, 1, "Closing", "21:00"), LAUNDRY).status == "idle"
     m = parse_machine(raw(1, None, "Ledig", ""), LAUNDRY)
     assert m.status == "idle"
 

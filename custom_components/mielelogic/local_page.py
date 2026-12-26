@@ -25,7 +25,9 @@ import aiohttp
 
 from .api import MieleLogicClient, MieleLogicError
 from .logic import (
+    CLOSED_RE,
     STATUS_BUSY,
+    STATUS_CLOSED,
     STATUS_IDLE,
     STATUS_RESERVED,
     STATUS_RUNNING,
@@ -271,7 +273,9 @@ def _page_machine(
     if until and _TOMORROW_RE.search(title):
         until = f"tomorrow {until}"
     # "Standby" goes with both free and reserved machines, so the title comes first.
-    if _FREE_RE.search(title):
+    if CLOSED_RE.match(title) or CLOSED_RE.match(status):
+        state = STATUS_CLOSED
+    elif _FREE_RE.search(title):
         state = STATUS_IDLE
     elif _RESERVED_RE.search(title) or _RESERVED_RE.search(status):
         state = STATUS_RESERVED

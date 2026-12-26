@@ -697,3 +697,30 @@ async def test_somebody_else_starts_right_after_you(
     await run_until(hass, freezer, "12:04")
     assert hass.states.get("binary_sensor.stor_vask_5_my_laundry").state == "off"
     assert [e for e in events if e[1] == "done"] == [("12:02", "done", "Stor vask 5")]
+
+
+async def test_closing_time_does_not_end_a_wash_without_the_page(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory, events,
+) -> None:
+    """The API only says "Closed until" from nine; the wash goes on to its end."""
+    freezer.move_to("2026-12-25T20:50:00+01:00")
+    paid = [{**PAID[0], "TransactionTime": "2026-12-25T20:20:00"}]
+    mock_laundry(aioclient_mock, page(), booked=False, transactions=paid,
+                 states=[machine(5, 2, "Time left", "20 min.", name="Stor vask")])
+    await start(hass, entry())
+    await run_until(hass, freezer, "20:51")
+    mock_laundry(aioclient_mock, page(), booked=False, transactions=paid,
+                 states=[machine(5, 2, "Closed until tomorrow ", "9:00", name="Stor vask")])
+    await run_until(hass, freezer, "21:05")
+    assert [e for e in events if e[1] == "done"] == []
+    await run_until(hass, freezer, "21:20")
+    assert [e[1:] for e in events if e[1] == "done"] == [("done", "Stor vask 5")]
+    assert hass.states.get("sensor.stor_vask_5_status").state == "closed"
+    assert hass.states.get("binary_sensor.stor_vask_5_running").state == "off"
+
+
+def test_parse_closed_machine() -> None:
+    html = page(row(6, "Storvask", "PWM 908", "Standby", "Lukket indtil i morgen kl.  9:00"))
+    seen = parse_status(html, LAUNDRY, [CARD]).machines[6]
+    assert (seen.status, seen.until) == ("closed", "tomorrow 09:00")
