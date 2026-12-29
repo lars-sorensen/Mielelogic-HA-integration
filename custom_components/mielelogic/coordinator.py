@@ -50,6 +50,7 @@ from .const import (
     EVENT_WATCHDOG_EXPIRED,
     EVENT_WATCHDOG_FOUND,
     FAST_INTERVAL,
+    LOCAL_PAGE_ALERT_AFTER,
     LOCAL_PAGE_BACKOFF,
     LOCAL_PAGE_INTERVAL,
     LOCAL_PAGE_MISSING_BACKOFF,
@@ -180,6 +181,9 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self._payments_done: dt.datetime | None = None
         self.local_ok_at: dt.datetime | None = None
         self.local_error: str | None = None
+        # Since when the page can't be read, counted while the laundry is open.
+        self._local_failing_since: dt.datetime | None = None
+        self._local_alerted = False
         self._last_planning: dt.datetime | None = None
         self._planning_dirty = True
         self._previous_notify: list[Window] | None = None
@@ -521,6 +525,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         if not self._laundry_open(now) and not (
             self.local_runs or self._paid_wash_pending(now)
         ):
+            self._local_failing_since = None
             return  # the laundry is closed; only a late wash of yours still counts
         self._local_paid = paid
         try:
@@ -533,8 +538,12 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
             if self.local_error is None:
                 _LOGGER.warning("Could not read the laundry's status page: %s", text)
             self.local_error = text
+            if not missing:
+                self._alert_unreadable(now)
             return
         self.local_error = None
+        self._local_failing_since = None
+        self._local_alerted = False
         self.local_ok_at = now
         self.local_runs.update(status, now)
         self._update_page_machines(status, now)
@@ -546,6 +555,17 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self._local_next = now + wait - dt.timedelta(seconds=10)
         if not self.local_runs:
             self._payments_done = now - LOCAL_PAGE_START_SLACK
+
+    def _alert_unreadable(self, now: dt.datetime) -> None:
+        """Say once that messages about a wash may be missing."""
+        if self._local_failing_since is None:
+            self._local_failing_since = now
+        if (
+            not self._local_alerted
+            and now - self._local_failing_since >= LOCAL_PAGE_ALERT_AFTER
+        ):
+            self._local_alerted = True
+            self.notifier.async_page_unreadable()
 
     def _update_page_machines(self, status: LocalStatus, now: dt.datetime) -> None:
         """Keep the machines the API leaves out as the page shows them."""

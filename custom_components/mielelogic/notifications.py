@@ -68,6 +68,13 @@ _TEXTS: dict[str, dict[str, Any]] = {
         "cancel": "Annuller",
         "soon": ("🧺 Snart færdig", "{name} er færdig ca. kl. {time}."),
         "done": ("✅ Færdig", "{name} er færdig."),
+        "unreadable": (
+            "⚠️ Resttiden kan ikke læses",
+            (
+                "Vaskeriets egen side svarer ikke. Vasker I i jeres egen vasketid, "
+                "kommer der måske ingen besked, når vasken er færdig."
+            ),
+        ),
         "reminder": ("⏰ Vasketid om lidt", "{names} er jeres kl. {time} (om {minutes} min)."),
         "free": ("🫧 Ledig tid: {type}", "{window}."),
         "found": ("🐕 Ledig vasketid fundet", "{window}.{also}"),
@@ -97,6 +104,13 @@ _TEXTS: dict[str, dict[str, Any]] = {
         "cancel": "Cancel",
         "soon": ("🧺 Almost done", "{name} is done at about {time}."),
         "done": ("✅ Done", "{name} is done."),
+        "unreadable": (
+            "⚠️ Can't read the time left",
+            (
+                "The laundry's own page doesn't answer. If you wash during your own "
+                "reservation, you may get no message when it is done."
+            ),
+        ),
         "reminder": ("⏰ Laundry time soon", "{names} is yours at {time} (in {minutes} min)."),
         "free": ("🫧 Free time: {type}", "{window}."),
         "found": ("🐕 Found a free time", "{window}.{also}"),
@@ -318,6 +332,11 @@ class Notifier:
         self._send(
             self._targets(CONF_DONE_TO), "done", f"run-{data['machine']}", name=self._name(data)
         )
+
+    @callback
+    def async_page_unreadable(self) -> None:
+        """For those who count on hearing when a wash is done."""
+        self._send(self._targets(CONF_DONE_TO), "unreadable", "status-page")
 
     @callback
     def async_remind(self, now: dt.datetime) -> None:

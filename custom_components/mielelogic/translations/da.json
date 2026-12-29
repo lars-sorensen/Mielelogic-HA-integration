@@ -53,7 +53,7 @@
               "open_path": "Åbn ved tryk på en besked"
             },
             "data_description": {
-              "done_to": "Én besked, når vasken snart er færdig, og én, når den er færdig.",
+              "done_to": "Én besked, når vasken snart er færdig, og én, når den er færdig. Også én, hvis vaskeriets egen side ikke har kunnet læses i 30 minutter i åbningstiden.",
               "watchdog_to": "Beskeden har en Book-knap på telefoner.",
               "free_window_to": "Kommer, hver gang en lang tid bliver ledig, også uden vagthunden.",
               "open_path": "En side i Home Assistant (fx /lovelace) eller en fuld adresse. Kan være tom."

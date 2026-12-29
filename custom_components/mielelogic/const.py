@@ -52,6 +52,8 @@ NIGHT_HOURS = range(6)
 LOCAL_PAGE_INTERVAL = timedelta(minutes=5)
 LOCAL_PAGE_BACKOFF = timedelta(minutes=10)
 LOCAL_PAGE_MISSING_BACKOFF = timedelta(hours=6)
+# Say so once when it could not be read for this long while the laundry is open.
+LOCAL_PAGE_ALERT_AFTER = timedelta(minutes=30)
 # You wash after a payment of yours this recent,
 # until the wash is seen to be over. It gets a few minutes to show up first.
 LOCAL_PAGE_PAYMENT_AGE = timedelta(minutes=90)
