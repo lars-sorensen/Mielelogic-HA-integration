@@ -8,8 +8,15 @@ import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
-from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
+from pytest_homeassistant_custom_component.test_util.aiohttp import (
+    AiohttpClientMocker,
+    AiohttpClientMockResponse,
+)
 from yarl import URL
 
 from custom_components.mielelogic.api import AUTH_URL
@@ -724,3 +731,57 @@ def test_parse_closed_machine() -> None:
     html = page(row(6, "Storvask", "PWM 908", "Standby", "Lukket indtil i morgen kl.  9:00"))
     seen = parse_status(html, LAUNDRY, [CARD]).machines[6]
     assert (seen.status, seen.until) == ("closed", "tomorrow 09:00")
+
+
+async def test_a_new_sign_in_leaves_the_old_cookie_behind(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The laundry's web server answers 401 to a sign-in with an ended session."""
+    mock_laundry(aioclient_mock, page())
+    e = local_entry()
+    await start(hass, e)
+    jar = e.runtime_data.local_page._session.cookie_jar
+    jar.update_cookies(SimpleCookie("session=ENDED"), URL(HOST))
+
+    async def refuse_old_cookie(method, url, data):
+        code = 401 if jar.filter_cookies(URL(HOST)) else 200
+        return AiohttpClientMockResponse(method, url, status=code, text=page())
+
+    mock_laundry(aioclient_mock, "")
+    aioclient_mock._mocks = [m for m in aioclient_mock._mocks if str(m._url) not in (LOGIN, PAGE)]
+    aioclient_mock.get(LOGIN, side_effect=refuse_old_cookie)
+    aioclient_mock.get(PAGE, status=401)
+    await run_until(hass, freezer, "12:12")
+    assert LOGIN in [str(c[1]) for c in page_calls(aioclient_mock)]
+    assert e.runtime_data.local_error is None
+
+
+async def test_one_message_when_the_page_stays_unreadable(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    sent = async_mock_service(hass, "notify", "telegram")
+    e = local_entry()
+    e.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        e, options={**e.options, "done_to": ["service:telegram"], CONF_CLOSES: "13:20:00"}
+    )
+    mock_laundry(aioclient_mock, page(), status=500)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    await hass.async_block_till_done()
+    await run_until(hass, freezer, "12:29")
+    assert sent == []
+    await run_until(hass, freezer, "12:55")
+    assert [c.data["title"] for c in sent] == ["⚠️ Can't read the time left"]
+
+    # Read again, then failing until closing time: too short for a new message.
+    mock_laundry(aioclient_mock, page())
+    await run_until(hass, freezer, "13:06")
+    assert e.runtime_data.local_error is None
+    mock_laundry(aioclient_mock, "", status=500)
+    aioclient_mock._mocks = [m for m in aioclient_mock._mocks if str(m._url) != PAGE]
+    aioclient_mock.get(PAGE, status=500)
+    await run_until(hass, freezer, "14:30")
+    assert e.runtime_data.local_error is not None
+    assert len(sent) == 1

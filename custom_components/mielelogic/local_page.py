@@ -360,6 +360,9 @@ class LocalPageClient:
         link = self._sign_in_link(details)
         if link is None:
             raise LocalPageMissing("the account has no link to the laundry's page")
+        # The laundry's web server refuses a new sign-in that comes with the
+        # cookie of a session that has ended, and would do so for ever.
+        self._session.cookie_jar.clear()
         html, url = await self._get(link, "sign-in")
         status = parse_status(html, self._laundry, self._cards)
         if status is None:

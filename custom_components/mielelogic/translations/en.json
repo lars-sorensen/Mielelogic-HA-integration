@@ -53,7 +53,7 @@
               "open_path": "Open when a message is tapped"
             },
             "data_description": {
-              "done_to": "One message when the laundry is almost done, and one when it is done.",
+              "done_to": "One message when the laundry is almost done, and one when it is done. Also one if the laundry's own page could not be read for 30 minutes while the laundry is open.",
               "watchdog_to": "The message has a Book button on phones.",
               "free_window_to": "Sent every time a long time becomes free, also without the watchdog.",
               "open_path": "A page in Home Assistant (e.g. /lovelace) or a full address. May be empty."
