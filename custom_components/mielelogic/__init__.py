@@ -17,7 +17,7 @@ from homeassistant.util import dt as dt_util
 from .api import MieleLogicClient, MieleLogicError
 from .blueprints import async_install_blueprints
 from .const import CONF_SCOPE, DOMAIN, SERVICE_BOOK, SERVICE_CANCEL, SERVICE_REFRESH
-from .coordinator import MieleLogicConfigEntry, MieleLogicCoordinator
+from .coordinator import MieleLogicConfigEntry, MieleLogicCoordinator, dryer_store
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.CALENDAR, Platform.SENSOR, Platform.SWITCH]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -145,6 +145,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: MieleLogicConfigEntry) -
         entry.data.get(CONF_SCOPE, "DA"),
     )
     coordinator = MieleLogicCoordinator(hass, entry, client)
+    await coordinator.async_load_dryers()
     coordinator.notifier.async_start()
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
@@ -152,6 +153,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: MieleLogicConfigEntry) -
     entry.async_on_unload(async_track_time_change(hass, coordinator.async_tick, second=0))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: MieleLogicConfigEntry) -> None:
+    await dryer_store(hass, entry).async_remove()
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: MieleLogicConfigEntry) -> None:

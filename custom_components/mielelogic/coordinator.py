@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -133,6 +134,10 @@ class MieleLogicData:
 type MieleLogicConfigEntry = ConfigEntry[MieleLogicCoordinator]
 
 
+def dryer_store(hass: HomeAssistant, entry: ConfigEntry) -> Store[list[int]]:
+    return Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.dryers")
+
+
 class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
     """Fetches MieleLogic data, adapting how often it asks."""
 
@@ -173,6 +178,10 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         # All machines as last followed, with the names the messages use.
         self._tracked: dict[str, Machine] = {}
         self._run_names: dict[str, tuple[str, str]] = {}
+        # The machine numbers the status page has shown to be dryers. Kept, as
+        # the API can have a dryer down as a washer and the page can be down.
+        self._dryers: set[int] = set()
+        self._dryer_store: Store[list[int]] = dryer_store(hass, entry)
         # Fewest minutes left announced so far for each of your running machines.
         self._announced: dict[str, int] = {}
         self.payments: list[Payment] = []
@@ -192,6 +201,17 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self._states_ok_at: dt.datetime | None = None
         self._planning_ok_at: dt.datetime | None = None
         self.last_error: str | None = None
+
+    async def async_load_dryers(self) -> None:
+        self._dryers = set(await self._dryer_store.async_load() or [])
+
+    async def _async_remember_dryers(self, status: LocalStatus) -> None:
+        dryers = (self._dryers - set(status.machines)) | {
+            n for n, m in status.machines.items() if m.kind == "dryer"
+        }
+        if dryers != self._dryers:
+            self._dryers = dryers
+            await self._dryer_store.async_save(sorted(dryers))
 
     # ----------------------------------------------------------- settings
 
@@ -456,6 +476,8 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
     def _run_info(self, key: str) -> dict[str, Any]:
         machine = self._tracked[key]
         name, kind = self._run_names.get(key, (machine.name, machine.kind))
+        if kind != "dryer" and machine.number in self._dryers:
+            name, kind = "Tørretumbler", "dryer"
         return {
             "machine": machine.number,
             "machine_name": name,
@@ -547,6 +569,7 @@ class MieleLogicCoordinator(DataUpdateCoordinator[MieleLogicData]):
         self.local_ok_at = now
         self.local_runs.update(status, now)
         self._update_page_machines(status, now)
+        await self._async_remember_dryers(status)
         self._local_idle = {f"{self.laundry}_{n}" for n in status.idle}
         self._local_others = {f"{self.laundry}_{n}" for n in status.others}
         washing = self.local_runs or self._paid_wash_pending(now)

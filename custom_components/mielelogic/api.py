@@ -113,6 +113,10 @@ class MieleLogicClient:
             }
         )
 
+    def forget_token(self) -> None:
+        """Log in with the password again at the next request."""
+        self._token = None
+
     async def _async_refresh(self) -> None:
         """Use the refresh token, falling back to a full login."""
         if self._token and self._token.refresh_token:
