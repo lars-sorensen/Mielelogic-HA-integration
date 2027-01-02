@@ -76,6 +76,10 @@ class LocalPageError(Exception):
 class LocalPageRefused(LocalPageError):
     """The page answered, but not with OK (for one, when the session has ended)."""
 
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
 
 class LocalPageMissing(LocalPageError):
     """This laundry has no page we can sign in to."""
@@ -349,6 +353,17 @@ class LocalPageClient:
 
     async def _sign_in(self) -> LocalStatus:
         try:
+            return await self._sign_in_once()
+        except LocalPageRefused as err:
+            if err.status not in (401, 403):
+                raise
+            # The link can hold a session that has ended, and a renewed token
+            # gets the same link again; a new log in gets a new one.
+            self._client.forget_token()
+            return await self._sign_in_once()
+
+    async def _sign_in_once(self) -> LocalStatus:
+        try:
             details = await self._client.async_get_details()
         except MieleLogicError as err:
             raise LocalPageError("could not fetch the sign-in link") from err
@@ -393,7 +408,7 @@ class LocalPageClient:
             ) as resp:
                 if resp.status != 200:
                     moved = " after a redirect" if resp.url.path != urlsplit(url).path else ""
-                    raise LocalPageRefused(f"{step} returned {resp.status}{moved}")
+                    raise LocalPageRefused(f"{step} returned {resp.status}{moved}", resp.status)
                 return await resp.text(encoding=resp.charset or "iso-8859-1"), str(resp.url)
         except (TimeoutError, aiohttp.ClientError) as err:
             # aiohttp puts the address in its messages; keep only the type.

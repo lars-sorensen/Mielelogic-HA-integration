@@ -785,3 +785,55 @@ async def test_one_message_when_the_page_stays_unreadable(
     await run_until(hass, freezer, "14:30")
     assert e.runtime_data.local_error is not None
     assert len(sent) == 1
+
+
+async def test_dryer_is_still_a_dryer_without_the_page(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory, events, hass_storage,
+) -> None:
+    """The API has it down as a washer; what the page once said is remembered."""
+    idle = [machine(3, 1, "Idle", name="Stor vask")]
+    mock_laundry(aioclient_mock, page(row(3, "", "PDR 514 ROP", "Standby", "Ledig ")),
+                 booked=False, states=idle)
+    e = local_entry()
+    await start(hass, e)
+    assert hass_storage[f"mielelogic.{e.entry_id}.dryers"]["data"] == [3]
+
+    # After a reload the page is down, and only the API and a payment are left.
+    paid = [{**PAID[0], "MachineNumber": 3, "TransactionTime": "2026-12-25T12:03:00"}]
+    running = [machine(3, 2, "Time left", "10 min.", name="Stor vask")]
+    mock_laundry(aioclient_mock, "", booked=False, states=running, transactions=paid, status=500)
+    assert await hass.config_entries.async_reload(e.entry_id)
+    await run_until(hass, freezer, "12:06")
+    mock_laundry(aioclient_mock, "", booked=False, transactions=paid, status=500,
+                 states=[machine(3, 1, "Idle", name="Stor vask")])
+    await run_until(hass, freezer, "12:20")
+    assert [e[1:] for e in events if e[1] == "done"] == [("done", "Tørretumbler 3")]
+
+    assert await hass.config_entries.async_remove(e.entry_id)
+    assert f"mielelogic.{e.entry_id}.dryers" not in hass_storage
+
+
+async def test_signs_in_with_a_new_log_in_when_the_link_is_refused(
+    hass: HomeAssistant, at_noon, aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    mock_laundry(aioclient_mock, page())
+    e = local_entry()
+    await start(hass, e)
+    asked = []
+
+    async def refuse_once(method, url, data):
+        asked.append(url)
+        code = 401 if len(asked) == 1 else 200
+        return AiohttpClientMockResponse(method, url, status=code, text=page())
+
+    mock_laundry(aioclient_mock, "")
+    aioclient_mock._mocks = [m for m in aioclient_mock._mocks if str(m._url) not in (LOGIN, PAGE)]
+    aioclient_mock.get(LOGIN, side_effect=refuse_once)
+    aioclient_mock.get(PAGE, status=401)
+    await run_until(hass, freezer, "12:12")
+    assert e.runtime_data.local_error is None
+    logins = [c for c in aioclient_mock.mock_calls
+              if str(c[1]) == AUTH_URL and c[2]["grant_type"] == "password"]
+    assert len(logins) == 1

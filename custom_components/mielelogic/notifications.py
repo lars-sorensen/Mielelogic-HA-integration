@@ -63,11 +63,14 @@ _TEXTS: dict[str, dict[str, Any]] = {
         "and": "og",
         "hours": "t",
         "machine": "Maskine",
+        "dryer": "Tørretumbler",
         "dismiss": "Annuller",
         "book": "Book",
         "cancel": "Annuller",
         "soon": ("🧺 Snart færdig", "{name} er færdig ca. kl. {time}."),
         "done": ("✅ Færdig", "{name} er færdig."),
+        "dryer_soon": ("🧺 Tørretumbler snart færdig", "{name} er færdig ca. kl. {time}."),
+        "dryer_done": ("✅ Tørretumbler færdig", "{name} er færdig."),
         "unreadable": (
             "⚠️ Resttiden kan ikke læses",
             (
@@ -99,11 +102,14 @@ _TEXTS: dict[str, dict[str, Any]] = {
         "and": "and",
         "hours": "h",
         "machine": "Machine",
+        "dryer": "Tumble dryer",
         "dismiss": "Close",
         "book": "Book",
         "cancel": "Cancel",
         "soon": ("🧺 Almost done", "{name} is done at about {time}."),
         "done": ("✅ Done", "{name} is done."),
+        "dryer_soon": ("🧺 Dryer almost done", "{name} is done at about {time}."),
+        "dryer_done": ("✅ Dryer done", "{name} is done."),
         "unreadable": (
             "⚠️ Can't read the time left",
             (
@@ -278,6 +284,8 @@ class Notifier:
                     _LOGGER.warning("Could not send a message to %s: %s", target, err)
 
     def _name(self, data: dict[str, Any]) -> str:
+        if data.get("type") == "dryer":
+            return f"{self._t['dryer']} {data['machine']}"
         return f"{data.get('machine_name') or self._t['machine']} {data['machine']}"
 
     def _machine_name(self, number: int) -> str:
@@ -323,14 +331,15 @@ class Notifier:
         if data["minutes_left"] != self.entry.options.get(CONF_DONE_MINUTES, DEFAULT_DONE_MINUTES):
             return
         self._send(
-            self._targets(CONF_DONE_TO), "soon", f"run-{data['machine']}",
+            self._targets(CONF_DONE_TO), _run_text("soon", data), f"run-{data['machine']}",
             name=self._name(data), time=f"{_local(data['finish']):%H:%M}",
         )
 
     def _done(self, data: dict[str, Any]) -> None:
         # The same tag: this replaces the machine's "almost done".
         self._send(
-            self._targets(CONF_DONE_TO), "done", f"run-{data['machine']}", name=self._name(data)
+            self._targets(CONF_DONE_TO), _run_text("done", data), f"run-{data['machine']}",
+            name=self._name(data),
         )
 
     @callback
@@ -435,6 +444,11 @@ class Notifier:
                 targets, "cancel_failed" if failed else "cancelled", "booking",
                 window=f"{name} {self._when(_local(start))}",
             )
+
+
+def _run_text(text: str, data: dict[str, Any]) -> str:
+    """A dryer is said in the title: it can wait longer than a washer."""
+    return f"dryer_{text}" if data.get("type") == "dryer" else text
 
 
 def _local(value: str) -> dt.datetime:

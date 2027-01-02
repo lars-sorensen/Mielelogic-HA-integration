@@ -178,3 +178,19 @@ async def test_nobody_chosen_sends_nothing(hass: HomeAssistant, home) -> None:
     e.runtime_data.notifier.async_remind(dt_util.parse_datetime("2026-12-20T17:55:00+01:00"))
     await hass.async_block_till_done()
     assert home["calls"] == []
+
+
+async def test_a_dryer_is_said_in_the_title(hass: HomeAssistant, home) -> None:
+    e = await setup(hass, done_minutes=5, done_to=["service:telegram"])
+    run = {"machine": 3, "machine_name": "Stor vask", "type": "dryer",
+           "config_entry_id": e.entry_id}
+    hass.bus.async_fire(
+        "mielelogic_laundry_soon",
+        {**run, "minutes_left": 5, "finish": "2026-12-20T17:05:00+01:00"},
+    )
+    hass.bus.async_fire("mielelogic_laundry_finished", run)
+    await hass.async_block_till_done()
+    assert [(c.data["title"], c.data["message"]) for c in home["calls"]] == [
+        ("🧺 Tørretumbler snart færdig", "Tørretumbler 3 er færdig ca. kl. 17:05."),
+        ("✅ Tørretumbler færdig", "Tørretumbler 3 er færdig."),
+    ]
